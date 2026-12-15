@@ -982,5 +982,6 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
     })()
   }
   return { command, event, stream, suggest, avatar, delegate, canDelegate, askGroupQuestion,
+    isBusy: () => Boolean(active.size || pending.size || runningCli.size),
     reviewTool, canReview: id => Boolean(reviewingRoom(id)) }
 }

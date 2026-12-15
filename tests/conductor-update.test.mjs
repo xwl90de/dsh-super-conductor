@@ -1,4 +1,4 @@
-// Tests for the update checker: version comparison, npm/GitHub lookup with
+// Tests for the update checker: version comparison, GitHub lookup with
 // cache, graceful failure, and the owner-only /conductor/update-check route.
 
 import assert from 'node:assert/strict'
@@ -68,7 +68,7 @@ test('compareVersions orders releases and prereleases', () => {
   assert.equal(compareVersions('0.8.0', undefined), null)
 })
 
-test('update checker prefers npm, caches the result and supports refresh', async () => {
+test('update checker uses GitHub ETags, caches the result and supports refresh', async () => {
   let clock = 1_000
   let calls = 0
   const checker = createUpdateChecker({
@@ -76,10 +76,14 @@ test('update checker prefers npm, caches the result and supports refresh', async
     now: () => clock,
     fetchImpl: async (url, init) => {
       calls += 1
-      assert.match(url, /registry\.npmjs\.org\/dsh-super-conductor\/latest$/)
+      assert.match(url, /\/releases\/latest$/)
       assert.match(init.headers['user-agent'], /dsh-super-conductor\/0\.8\.0/)
       assert.ok(init.signal instanceof AbortSignal)
-      return jsonResponse({ version: '0.9.0' })
+      if (calls > 1) {
+        assert.equal(init.headers['if-none-match'], 'release-v9')
+        return jsonResponse({}, 304)
+      }
+      return { ...jsonResponse({ tag_name: 'v0.9.0' }), headers: { get: () => 'release-v9' } }
     },
   })
 
@@ -88,38 +92,37 @@ test('update checker prefers npm, caches the result and supports refresh', async
   assert.equal(first.current, '0.8.0')
   assert.equal(first.latest, '0.9.0')
   assert.equal(first.hasUpdate, true)
-  assert.equal(first.source, 'npm')
-  assert.match(first.command, /dsh plugin --profile desktop add github:xwl90de\/dsh-super-conductor/)
+  assert.equal(first.source, 'github')
+  assert.equal(first.command, undefined)
 
   const cached = await checker.check()
   assert.equal(cached, first)
   assert.equal(calls, 1)
 
   clock += 11 * 60_000
-  await checker.check()
+  assert.equal((await checker.check()).latest, '0.9.0')
   assert.equal(calls, 2)
 
   await checker.check({ refresh: true })
   assert.equal(calls, 3)
 })
 
-test('update checker reports no update when npm matches the current version', async () => {
+test('update checker reports no update when GitHub matches the current version', async () => {
   const checker = createUpdateChecker({
     version: '0.8.0',
-    fetchImpl: async () => jsonResponse({ version: '0.8.0' }),
+    fetchImpl: async () => jsonResponse({ tag_name: 'v0.8.0' }),
   })
   const result = await checker.check()
   assert.equal(result.ok, true)
   assert.equal(result.hasUpdate, false)
 })
 
-test('update checker falls back to GitHub Releases when npm is unavailable', async () => {
+test('update checker uses only stable GitHub Releases', async () => {
   const urls = []
   const checker = createUpdateChecker({
     version: '0.8.0',
     fetchImpl: async (url) => {
       urls.push(url)
-      if (url.includes('registry.npmjs.org')) return jsonResponse({}, 503)
       return jsonResponse({
         tag_name: 'v1.2.0',
         html_url: 'https://github.com/xwl90de/dsh-super-conductor/releases/tag/v1.2.0',
@@ -133,19 +136,18 @@ test('update checker falls back to GitHub Releases when npm is unavailable', asy
   const result = await checker.check()
   assert.equal(result.ok, true)
   assert.equal(result.source, 'github')
-  assert.equal(result.latest, 'v1.2.0')
+  assert.equal(result.latest, '1.2.0')
   assert.equal(result.hasUpdate, true)
   assert.equal(result.url, 'https://github.com/xwl90de/dsh-super-conductor/releases/tag/v1.2.0')
   assert.equal(result.notes, 'Fixes and improvements')
-  assert.equal(urls.length, 2)
-  assert.match(urls[1], /api\.github\.com\/repos\/xwl90de\/dsh-super-conductor\/releases\/latest$/)
+  assert.equal(urls.length, 1)
+  assert.match(urls[0], /api\.github\.com\/repos\/xwl90de\/dsh-super-conductor\/releases\/latest$/)
 })
 
 test('update checker skips prerelease GitHub tags and degrades on total failure', async () => {
   const checker = createUpdateChecker({
     version: '0.8.0',
     fetchImpl: async (url) => {
-      if (url.includes('registry.npmjs.org')) throw new Error('network down')
       return jsonResponse({ tag_name: 'v2.0.0-beta.1', prerelease: true })
     },
   })
@@ -158,7 +160,7 @@ test('update checker skips prerelease GitHub tags and degrades on total failure'
 
 test('GET /conductor/update-check is owner-only and forwards refresh', async () => {
   const seen = []
-  const checker = { async check(options) { seen.push(options); return { ok: true, current: '0.8.0', latest: '0.9.0', hasUpdate: true, source: 'npm', url: 'https://example.test/releases' } } }
+  const checker = { async check(options) { seen.push(options); return { ok: true, current: '0.8.0', latest: '0.9.0', hasUpdate: true, source: 'github', url: 'https://example.test/releases' } } }
   const handler = createConductorHandler({
     connection: { admit: () => ({ peer: owner }) },
     store: createRunStore(),
@@ -201,4 +203,104 @@ test('update-check route converts checker exceptions into a non-fatal payload', 
   assert.equal(response.status, 200)
   assert.equal(response.json.ok, false)
   assert.equal(response.json.error, 'boom')
+})
+
+const source = 'github:xwl90de/dsh-super-conductor'
+const sha = 'a'.repeat(40)
+const previous = source + '#' + 'b'.repeat(40)
+const post = (mode = 'git') => ({ method: 'POST', url: '/conductor/update',
+  headers: { host: HOST, 'content-type': 'application/json' },
+  body: JSON.stringify({ latest: '0.9.0', mode, spec: 'github:other/untrusted' }) })
+
+function fixture(overrides = {}) {
+  const calls = []
+  const bundle = { name: 'dsh-super-conductor', source: previous, installed: true, version: '0.8.3',
+    enabled: true, removable: true, availability: 'profile', update: 'git' }
+  const manager = {
+    listBundles: async () => [bundle],
+    async updateBundle(name, version, options) {
+      calls.push({ name, version, options })
+      bundle.version = version
+      return { result: { application: 'applied' } }
+    },
+    async removeBundle() { calls.push('remove'); return { application: 'applied' } },
+    async installBundle(spec) { calls.push(spec); return { application: spec === previous ? 'applied' : 'failed' } },
+  }
+  const checker = createUpdateChecker({ version: bundle.version, fetchImpl: async url => {
+    if (url.endsWith('/releases/latest')) return jsonResponse({ tag_name: 'v0.9.0' })
+    if (url.endsWith('/git/ref/tags/v0.9.0')) return jsonResponse({ object: { type: 'tag', sha } })
+    if (url.endsWith('/git/tags/' + sha)) return jsonResponse({ object: { type: 'commit', sha } })
+    assert.equal(url, 'https://raw.githubusercontent.com/xwl90de/dsh-super-conductor/' + sha + '/package.json')
+    return jsonResponse({ name: bundle.name, version: '0.9.0' })
+  } })
+  const handler = createConductorHandler({ connection: { admit: () => ({ peer: owner }) },
+    store: createRunStore(), version: bundle.version, getManager: () => manager,
+    updateChecker: checker, rollbackSpec: () => previous, ...overrides })
+  return { handler, calls, bundle, manager }
+}
+
+test('update pins the release SHA, ignores client specs and verifies application', async () => {
+  const { handler, calls } = fixture()
+  const result = await hit(handler, post())
+  assert.equal(result.json.status, 'reload')
+  assert.deepEqual(calls, [{ name: 'dsh-super-conductor', version: '0.9.0', options: { spec: source + '#' + sha } }])
+  const restart = fixture()
+  restart.manager.updateBundle = async () => {
+    restart.bundle.version = '0.9.0'
+    return { result: { application: 'restart-required' } }
+  }
+  assert.equal((await hit(restart.handler, post())).json.status, 'restart')
+})
+
+test('update rejects guests, cross-site requests, stale releases, busy tasks and foreign sources', async () => {
+  const { handler, calls, bundle } = fixture()
+  const req = post()
+  assert.equal((await hit(handler, { ...req, peer: { principal: { kind: 'guest' } } })).status, 403)
+  assert.equal((await hit(handler, { ...req, headers: { ...req.headers, origin: 'https://other.test' } })).status, 403)
+  assert.equal((await hit(handler, { ...req, headers: { host: HOST } })).status, 415)
+  assert.equal((await hit(handler, { ...req, body: req.body.replace('0.9.0', '0.9.1') })).json.status, 'failed')
+  bundle.source = 'github:other/repo#' + sha
+  assert.equal((await hit(handler, req)).json.status, 'unsupported')
+  assert.deepEqual(calls, [])
+  const busy = fixture({ native: { isBusy: () => true } })
+  assert.equal((await hit(busy.handler, req)).json.status, 'busy')
+  assert.deepEqual(busy.calls, [])
+})
+
+test('unfixed installs require explicit migration and restore the locked commit on failure', async () => {
+  const { handler, bundle, calls } = fixture()
+  bundle.source = source
+  delete bundle.update
+  assert.equal((await hit(handler, post())).json.status, 'unsupported')
+  assert.deepEqual(calls, [])
+  assert.equal((await hit(handler, post('migrate'))).json.status, 'restored')
+  assert.deepEqual(calls, ['remove', source + '#' + sha, previous])
+  const unknown = fixture({ rollbackSpec: () => null })
+  unknown.bundle.source = source
+  assert.equal((await hit(unknown.handler, post('migrate'))).json.status, 'unsupported')
+  assert.deepEqual(unknown.calls, [])
+})
+
+test('concurrent requests cannot launch two installs and a stale host cannot report success', async () => {
+  const { handler, manager } = fixture()
+  const started = Promise.withResolvers()
+  const finished = Promise.withResolvers()
+  manager.updateBundle = () => { started.resolve(); return finished.promise }
+  const first = hit(handler, post())
+  await started.promise
+  assert.equal((await hit(handler, post())).json.status, 'busy')
+  finished.resolve({ result: { application: 'applied' } })
+  assert.equal((await first).json.status, 'verify')
+})
+
+test('migration rechecks the old commit before removal and reports recovery failure', async () => {
+  let seen = false
+  const changed = fixture({ rollbackSpec: () => { if (seen) return null; seen = true; return previous } })
+  changed.bundle.source = source
+  assert.equal((await hit(changed.handler, post('migrate'))).json.status, 'unsupported')
+  assert.deepEqual(changed.calls, [])
+  const broken = fixture()
+  broken.bundle.source = source
+  broken.manager.installBundle = async () => { throw Error('offline') }
+  assert.equal((await hit(broken.handler, post('migrate'))).json.status, 'restoreFailed')
 })

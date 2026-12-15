@@ -13,13 +13,14 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 ## What's new
 
+- **v0.8.4** — Check for updates and install a verified GitHub release from Commander. DSH determines whether you need to reload the interface or restart.
 - **v0.8.3** — Codex and Claude Code Bots resume separate sessions in each chat, accept tasks over stdin and show live progress. Windows can now launch more npm-installed CLIs. All 12 CLI definitions share one configuration.
 - **v0.8.2** — Compatibility fixes: Commander now loads on DSH 0.2.2-rc.5 and other hosts that do not provide the `connection.authentication` service, and on Windows it detects and launches the native `codex.exe` behind npm's `codex.cmd` shim so Codex availability checks and dispatch work.
 - **v0.8.1** — Update reminder: on startup, Commander checks npm and GitHub Releases for a newer version and shows a banner in the Commander sidebar. Choose **Update** to view release notes and the upgrade command, **Later** to dismiss it for this session, or **Skip this version** to ignore that release.
 
 ## Install in DSH
 
-**Upgrade to 0.8.3 or later** for CLI session continuity, DSH 0.2.2-rc.5 compatibility, Windows Codex detection, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
+**Upgrade to 0.8.4 or later** for CLI session continuity, DSH 0.2.2-rc.5 compatibility, Windows Codex detection, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
 
 1. In DSH, open **插件** (Plugins) → **已安装** (Installed) → **添加插件** (Add plugin).
 2. Enter `https://github.com/xwl90de/dsh-super-conductor` as the source and install it.
@@ -32,6 +33,12 @@ dsh plugin --profile desktop add github:xwl90de/dsh-super-conductor
 ```
 
 The native group-chat integration was tested with DSH 0.2.3-alpha.2. All `/conductor` routes require DSH host admission through `connection.admit` and an owner session. The panel denies access if verification is unavailable.
+
+## Update from Commander
+
+From 0.8.4 onwards, select **↻** beside Commander to check for updates. The sidebar checks GitHub Releases when opened and every six hours while open. Automatic installation is off by default. Enable it in the update dialog on a trusted device. Updates use the DSH plugin manager and wait for a later check if Commander is busy.
+
+The first update of an unpinned GitHub installation requires confirmation. DSH removes the old copy and installs the release commit. If installation fails, Commander attempts to reinstall the commit from the original lockfile. If the rollback commit cannot be determined or the host lacks the required API, use DSH Plugins. Follow the reload or restart prompt after installation.
 
 ## Interface language
 

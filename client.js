@@ -605,11 +605,25 @@ window.__ModuleLoader__.load({
         'update.title': '更新到 v{version}',
         'update.summary': '当前版本 v{current}，最新版本 v{latest}（来源：{source}）。',
         'update.notes': '更新说明',
-        'update.commandHint': '在终端执行以下命令更新，然后重启 DSH：',
-        'update.restart': '更新完成后请重启 DSH 使新版本生效。',
+        'update.check': '检查更新',
+        'update.checking': '正在检查更新…',
+        'update.currentOk': '已是最新版本',
+        'update.auto': '在此设备自动安装正式版（指挥官打开时）',
+        'update.install': '立即安装',
+        'update.migrate': '首次更新需要由 DSH 移除旧版并安装固定版本。失败时会尝试恢复旧版。',
+        'update.confirm': '确认迁移并更新',
+        'update.working': '正在验证版本并通过 DSH 安装，请勿关闭应用…',
+        'update.busy': '任务或更新正在运行，请稍后重试。',
+        'update.unsupported': '当前安装来源或宿主不支持安全更新，请在 DSH 插件管理中检查。',
+        'update.failed': '更新未完成，请检查网络及 DSH 插件状态。',
+        'update.checkFailed': '无法检查更新，请稍后重试。',
+        'update.restored': '安装失败，DSH 已恢复旧版。请重启 DSH。',
+        'update.restoreFailed': '恢复失败，请在 DSH 插件管理中重新安装指挥官。',
+        'update.verify': '无法确认更新结果，请在 DSH 插件管理中核对版本。',
+        'update.reload': '已安装新版本，请重新加载界面。',
+        'update.refresh': '重新加载界面',
+        'update.restart': '已安装新版本，请重启 DSH 使其生效。',
         'update.release': '打开 GitHub Releases',
-        'update.copy': '复制命令',
-        'update.copied': '已复制',
       },
       en: {
         ...GROUP_EN,
@@ -758,11 +772,25 @@ window.__ModuleLoader__.load({
         'update.title': 'Update to v{version}',
         'update.summary': 'Current v{current}, latest v{latest} (source: {source}).',
         'update.notes': 'Release notes',
-        'update.commandHint': 'Run this command in a terminal, then restart DSH:',
-        'update.restart': 'Restart DSH after updating to apply the new version.',
+        'update.check': 'Check for updates',
+        'update.checking': 'Checking for updates…',
+        'update.currentOk': 'Up to date',
+        'update.auto': 'Automatically install stable releases on this device while Commander is open',
+        'update.install': 'Install now',
+        'update.migrate': 'DSH will remove the old copy and install a pinned version. If installation fails, it will attempt to restore the previous version.',
+        'update.confirm': 'Migrate and update',
+        'update.working': 'Verifying and installing via DSH. Keep the app open…',
+        'update.busy': 'A task or update is running. Try again later.',
+        'update.unsupported': 'This installation or host does not support safe updates. Check DSH Plugins.',
+        'update.failed': 'Update incomplete. Check your connection and DSH Plugins.',
+        'update.checkFailed': 'Update check failed. Try again later.',
+        'update.restored': 'Installation failed. DSH restored the previous version. Restart DSH.',
+        'update.restoreFailed': 'Recovery failed. Reinstall Commander in DSH Plugins.',
+        'update.verify': 'Could not verify the update. Check the version in DSH Plugins.',
+        'update.reload': 'Update installed. Reload the interface.',
+        'update.refresh': 'Reload interface',
+        'update.restart': 'Update installed. Restart DSH to apply it.',
         'update.release': 'Open GitHub Releases',
-        'update.copy': 'Copy command',
-        'update.copied': 'Copied',
       },
     }
 
@@ -1063,7 +1091,6 @@ button[aria-current="page"]:has([data-dshc-current-launcher]) {background-color:
 .dshc-update-dialog p {margin:0;line-height:1.55}
 .dshc-update-notes-wrap h3 {margin:0 0 6px;font-size:12px;color:var(--group-muted);font-weight:550}
 .dshc-update-notes {margin:0;max-height:200px;overflow:auto;white-space:pre-wrap;word-break:break-word;padding:9px 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.03));font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.5}
-.dshc-update-command {display:block;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.04));border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;overflow-wrap:anywhere;user-select:all}
 .dshc-update-foot {color:var(--dsw-alias-label-secondary,#5c6169);font-size:12px}
 .dshc-conductor-dock.dshc-folded {padding:calc(var(--dsh-frame-top-clearance,0px) + 12px) 4px}
 .dshc-dock-subhead {display:flex;align-items:center;justify-content:space-between;padding:1px 6px 4px;gap:4px;min-height:30px;font-size:12px}
@@ -1621,9 +1648,7 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
 
     const UPDATE_SKIP_KEY = 'dshc.update.skip'
     const UPDATE_LATER_KEY = 'dshc.update.later'
-    const UPDATE_COMMAND = 'dsh plugin --profile desktop add github:xwl90de/dsh-super-conductor'
     const UPDATE_RELEASES = 'https://github.com/xwl90de/dsh-super-conductor/releases'
-    let updateCheckCache = null
     let updateCheckPending = null
 
     function readStorage(area, key) {
@@ -1635,66 +1660,105 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
     }
 
     function loadUpdateCheck(force = false) {
-      if (!force && updateCheckCache) return Promise.resolve(updateCheckCache)
       if (!force && updateCheckPending) return updateCheckPending
       const request = api('/update-check' + (force ? '?refresh=1' : ''))
-        .then(body => { if (body?.ok) updateCheckCache = body; return body })
         .catch(() => null)
         .finally(() => { if (updateCheckPending === request) updateCheckPending = null })
       updateCheckPending = request
       return request
     }
 
-    function UpdateBanner() {
+    const AUTO_KEY = 'dshc.update.auto'
+    const PENDING_KEY = 'dshc.update.pending'
+    function UpdateBanner({ checkId }) {
       const [info, setInfo] = React.useState(null)
-      const [dismissed, setDismissed] = React.useState(false)
       const [open, setOpen] = React.useState(false)
-      const [copied, setCopied] = React.useState(false)
+      const [status, setStatus] = React.useState('')
+      const [auto, setAuto] = React.useState(readStorage('localStorage', AUTO_KEY) === '1')
+      const working = React.useRef(false)
+      const install = async release => {
+        if (working.current) return
+        working.current = true
+        setStatus('working')
+        writeStorage('sessionStorage', PENDING_KEY, release.latest)
+        try {
+          const result = await api('/update', { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ latest: release.latest, mode: release.mode }) })
+          setStatus(result.status || 'verify')
+          writeStorage('sessionStorage', PENDING_KEY, result.status === 'restart' ? release.latest : '')
+          if (!result.ok && result.status !== 'busy') writeStorage('sessionStorage', UPDATE_LATER_KEY, release.latest)
+        } catch {
+          // An HMR swap can detach this route before the response reaches the browser.
+          const state = await api('/state').catch(() => null)
+          setStatus(state?.version === release.latest ? 'reload' : 'verify')
+        } finally { working.current = false }
+      }
       React.useEffect(() => {
         let alive = true
-        loadUpdateCheck().then(body => {
-          if (!alive || !body?.ok || !body.hasUpdate) return
-          if (readStorage('localStorage', UPDATE_SKIP_KEY) === body.latest) return
-          if (readStorage('sessionStorage', UPDATE_LATER_KEY) === body.latest) return
+        async function check(manual) {
+          if (working.current) return
+          if (manual) { setOpen(true); setStatus('checking') }
+          const body = await loadUpdateCheck(manual)
+          if (!alive || working.current) return
+          if (!body?.ok) {
+            if (manual) { setInfo(null); setStatus('checkFailed') }
+            return
+          }
+          const pending = readStorage('sessionStorage', PENDING_KEY)
+          if (pending && pending === body.current) {
+            writeStorage('sessionStorage', PENDING_KEY, '')
+            setInfo({ ...body, latest: pending })
+            setStatus('reload')
+            return
+          }
+          if (!manual && pending === body.latest) {
+            setInfo(body)
+            setStatus('verify')
+            return
+          }
+          if (!manual && (!body.hasUpdate || readStorage('localStorage', UPDATE_SKIP_KEY) === body.latest ||
+              readStorage('sessionStorage', UPDATE_LATER_KEY) === body.latest)) return
           setInfo(body)
-        })
-        return () => { alive = false }
-      }, [])
-      if (!info || dismissed) return null
-      const command = info.command || UPDATE_COMMAND
-      const releaseUrl = /^https?:\/\//i.test(info.url || '') ? info.url : UPDATE_RELEASES
-      const later = () => { writeStorage('sessionStorage', UPDATE_LATER_KEY, info.latest); setDismissed(true) }
-      const skip = () => { writeStorage('localStorage', UPDATE_SKIP_KEY, info.latest); setDismissed(true) }
-      const copy = async () => {
-        try {
-          await navigator.clipboard.writeText(command)
-          setCopied(true)
-        } catch { setCopied(false) }
-      }
-      const source = info.source === 'github' ? 'GitHub Releases' : 'npm'
+          setStatus(body.hasUpdate ? '' : 'currentOk')
+          if (!manual && !pending && body.mode === 'git' && readStorage('localStorage', AUTO_KEY) === '1') {
+            await install(body)
+          }
+        }
+        check(Boolean(checkId))
+        const timer = setInterval(() => check(false), 6 * 60 * 60 * 1000)
+        return () => { alive = false; clearInterval(timer) }
+      }, [checkId])
+      if (!info && !open) return null
+      const done = ['reload', 'restart', 'restored', 'restoreFailed', 'verify'].includes(status)
+      const close = () => { setOpen(false); if (!info?.hasUpdate && !done) setInfo(null) }
+      const dismiss = (area, key) => { writeStorage(area, key, info.latest); setInfo(null) }
+      const button = (label, onClick, primary = false) => h('button', { type: 'button',
+        className: 'dshc-btn' + (primary ? ' dshc-btn-primary' : ''), onClick }, t('update.' + label))
+      const message = status && h('p', { role: 'status' }, t('update.' + status))
+      const reload = status === 'reload' && button('refresh', () => window.location.reload(), true)
       return h(React.Fragment, null,
-        h('div', { className: 'dshc-update', role: 'status', 'data-update-version': info.latest },
-          h('div', { className: 'dshc-update-copy' },
-            h('strong', null, t('update.available', { version: info.latest })),
-            h('small', null, t('update.current', { version: info.current }))),
-          h('div', { className: 'dshc-update-actions' },
-            h('button', { type: 'button', className: 'dshc-btn dshc-btn-primary', onClick: () => setOpen(true) }, t('update.now')),
-            h('button', { type: 'button', className: 'dshc-btn', onClick: later }, t('update.later')),
-            h('button', { type: 'button', className: 'dshc-text-btn', onClick: skip }, t('update.skip')))),
-        open && h(Dialog, { title: t('update.title', { version: info.latest }), close: () => setOpen(false) },
+        !open && info && h('div', { className: 'dshc-update', 'data-update-version': info.latest },
+          message || h('strong', null, t('update.available', { version: info.latest })),
+          h('div', { className: 'dshc-update-actions' }, reload,
+            !done && button('now', () => setOpen(true), true),
+            status !== 'working' && button('later', () => dismiss('sessionStorage', UPDATE_LATER_KEY)),
+            !done && status !== 'working' && button('skip', () => dismiss('localStorage', UPDATE_SKIP_KEY)))),
+        open && h(Dialog, { title: info?.hasUpdate ? t('update.title', { version: info.latest }) : t('update.check'), close },
           h('div', { className: 'dshc-update-dialog' },
-            h('p', null, t('update.summary', { current: info.current, latest: info.latest, source })),
-            info.notes && h('div', { className: 'dshc-update-notes-wrap' },
-              h('h3', null, t('update.notes')),
-              h('pre', { className: 'dshc-update-notes' }, info.notes)),
-            h('p', null, t('update.commandHint')),
-            h('code', { className: 'dshc-update-command' }, command),
-            h('p', { className: 'dshc-update-foot' }, t('update.restart')),
+            info && h('p', null, t('update.summary', { current: info.current, latest: info.latest, source: 'GitHub Releases' })),
+            info?.notes && h('pre', { className: 'dshc-update-notes' }, info.notes),
+            message,
+            !done && info?.hasUpdate && info.mode !== 'git' && h('p', null, t('update.' + info.mode)),
+            h('label', null, h('input', { type: 'checkbox', checked: auto, onChange: event => {
+              setAuto(event.target.checked)
+              writeStorage('localStorage', AUTO_KEY, event.target.checked ? '1' : '0')
+            } }), ' ', t('update.auto')),
             h('div', { className: 'dshc-update-actions' },
-              h('button', { type: 'button', className: 'dshc-btn dshc-btn-primary',
-                onClick: () => { if (typeof window !== 'undefined') window.open(releaseUrl, '_blank', 'noopener,noreferrer') } }, t('update.release')),
-              h('button', { type: 'button', className: 'dshc-btn', onClick: copy }, copied ? t('update.copied') : t('update.copy')),
-              h('button', { type: 'button', className: 'dshc-btn', onClick: () => setOpen(false) }, t('btn.close'))))))
+              reload,
+              !done && !['checking', 'working'].includes(status) && info?.hasUpdate && ['git', 'migrate'].includes(info.mode) &&
+                button(info.mode === 'migrate' ? 'confirm' : 'install', () => install(info), true),
+              button('release', () => window.open(info?.url || UPDATE_RELEASES, '_blank', 'noopener,noreferrer')),
+              h('button', { type: 'button', className: 'dshc-btn', onClick: close }, t('btn.close'))))))
     }
 
     /* ------------------------------ widgets ------------------------------ */
@@ -3090,6 +3154,7 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       const [queries, setQueries] = React.useState({ rooms: '', bots: '', fleet: '' })
       const [cursor, setCursor] = React.useState(-1)
       const [pendingOnly, setPendingOnly] = React.useState(false)
+      const [checkId, setCheckId] = React.useState(0)
       const [dialog, setDialog] = React.useState(null)
       const [opening, setOpening] = React.useState(false)
       const [error, setError] = React.useState('')
@@ -3216,11 +3281,13 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
         h('header', { className: 'dshc-dock-head' },
           h('img', { src: '/conductor/assets/captain.webp', width: 33, height: 33, alt: '' }),
           h('h2', null, t('指挥官')),
+          h('button', { type: 'button', className: 'dshc-text-btn', title: t('update.check'), 'aria-label': t('update.check'),
+            onClick: () => setCheckId(id => id + 1) }, '↻'),
           h('button', { type: 'button', className: 'dshc-text-btn', 'aria-label': t('新建群聊或 Bot'),
             title: t('新建群聊或 Bot'), disabled: !data, onClick: () => setDialog({ kind: 'new' }) }, h(DockIcon, { name: 'plus', size: 20 })),
           h('button', { type: 'button', className: 'dshc-text-btn', 'aria-label': t('收起指挥官'),
             title: t('收起指挥官'), onClick: close }, h(DockIcon, { name: 'fold' }))),
-        h(UpdateBanner),
+        h(UpdateBanner, { checkId }),
         h('div', { ref: tabs, className: 'dshc-dock-tabs', role: 'tablist', 'aria-label': t('指挥官视图'), onKeyDown: onTabKey },
           ...DOCK_TABS.map(([id, label]) => h('button', { key: id, id: tabId(id), type: 'button', role: 'tab',
             'aria-controls': panelId(id), 'aria-selected': tab === id, tabIndex: tab === id ? 0 : -1, onClick: () => changeTab(id) }, t(label)))),

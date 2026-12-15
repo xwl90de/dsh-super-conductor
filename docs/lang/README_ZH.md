@@ -13,13 +13,14 @@
 
 ## 更新内容
 
+- **v0.8.4** — 指挥官支持在侧栏检查并安装 GitHub 正式版，根据 DSH 返回的应用状态提示重新加载界面或重启。
 - **v0.8.3** — Codex 和 Claude Code Bot 按群聊和私聊分别续聊，通过标准输入接收任务，并实时显示工具调用和文件变更。Windows 支持更多 npm 安装的 CLI，12 个 CLI 共用一份配置。
 - **v0.8.2** — 兼容性修复：在 DSH 0.2.2-rc.5 等未提供 `connection.authentication` 服务的旧宿主上也能正常注册并加载指挥官；Windows 下自动识别并启动 npm `codex.cmd` shim 背后的原生 `codex.exe`，Codex 检测与派活均可正常使用。
 - **v0.8.1** — 新增更新提醒功能：启动时比对 npm 与 GitHub Releases 的最新版本，在指挥官侧栏顶部提示新版本。可选择「更新」查看更新说明与升级命令、「稍后」本次会话不再提示，或「跳过此版本」忽略该版本。
 
 ## 在 DSH 中安装
 
-**请升级到 0.8.3 或更高版本**，以使用 CLI 续聊功能、兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
+**请升级到 0.8.4 或更高版本**，以使用 CLI 续聊功能、兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
 
 1. 在 DSH 左栏打开「插件」，进入「已安装」，点击「添加插件」。
 2. 输入 `https://github.com/xwl90de/dsh-super-conductor`，点「安装」。
@@ -32,6 +33,12 @@ dsh plugin --profile desktop add github:xwl90de/dsh-super-conductor
 ```
 
 原生群聊已在 DSH 0.2.3-alpha.2 上验证。所有 `/conductor` 路由均通过 DSH 宿主的 `connection.admit` 校验请求，且仅允许所有者会话访问。鉴权不可用时，面板会拒绝访问。
+
+## 在指挥官内更新
+
+从 0.8.4 起，点击指挥官标题旁的 **↻** 可手动检查更新。打开侧栏时会检查 GitHub 正式版，保持打开期间每 6 小时再检查一次。自动安装默认关闭，可在更新弹窗中为可信设备开启。更新通过 DSH 插件管理接口执行，指挥官任务运行时会暂缓，稍后可手动重试或等待下次检查。
+
+未固定提交的 GitHub 安装首次更新需要确认迁移。DSH 会先移除旧版，再安装正式版对应的提交。若安装失败，指挥官会尝试用锁文件记录的原提交恢复。无法确定原提交或宿主缺少所需接口时，请使用 DSH 插件管理。安装后根据提示重新加载界面或重启 DSH。
 
 ## 界面语言
 

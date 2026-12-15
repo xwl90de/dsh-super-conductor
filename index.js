@@ -143,12 +143,11 @@ function groupsPath() {
 /* ------------------------------------------------------------------ */
 
 const UPDATE_REPO = 'xwl90de/dsh-super-conductor'
-const UPDATE_NPM_PACKAGE = 'dsh-super-conductor'
+const UPDATE_SOURCE = 'github:' + UPDATE_REPO
 const UPDATE_CACHE_MS = 10 * 60_000
 const UPDATE_FAILURE_CACHE_MS = 60_000
-const UPDATE_TIMEOUT_MS = 6_000
+const UPDATE_TIMEOUT_MS = 12_000
 const UPDATE_NOTES_CHARS = 4_000
-const UPDATE_COMMAND = `dsh plugin --profile desktop add github:${UPDATE_REPO}`
 
 /** Parse `v1.2.3`, `1.2.3-beta.1` into comparable parts; null when not semver. */
 function parseVersion(value) {
@@ -191,7 +190,7 @@ export function compareVersions(a, b) {
 }
 
 /**
- * Query npm first, then GitHub Releases, with a short in-memory cache so the
+ * Query GitHub Releases with an ETag and a short in-memory cache so the
  * panel can poll freely. Network failures degrade to `{ ok: false }` instead
  * of breaking the UI, and never throw out of `check()`.
  */
@@ -202,43 +201,54 @@ export function createUpdateChecker({
   cacheMs = UPDATE_CACHE_MS,
   failureCacheMs = UPDATE_FAILURE_CACHE_MS,
   timeoutMs = UPDATE_TIMEOUT_MS,
-  npmUrl = `https://registry.npmjs.org/${UPDATE_NPM_PACKAGE}/latest`,
   githubUrl = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`,
   releaseUrl = `https://github.com/${UPDATE_REPO}/releases`,
 } = {}) {
   let cache = null
   let inflight = null
 
-  async function requestJson(url, accept) {
-    if (typeof fetchImpl !== 'function') throw Error('fetch unavailable')
-    const response = await fetchImpl(url, {
-      headers: { accept, 'user-agent': `dsh-super-conductor/${version}` },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    if (!response.ok) throw Error(`HTTP ${response.status}`)
-    return await response.json()
-  }
-
-  async function fromNpm() {
-    const data = await requestJson(npmUrl, 'application/json')
-    const latest = typeof data?.version === 'string' ? data.version.trim() : ''
-    if (parseVersion(latest) === null) throw Error('npm: invalid version')
-    return { source: 'npm', latest, url: releaseUrl, publishedAt: null, notes: '' }
+  let etag
+  let release
+  async function request(url, conditional = false) {
+    const headers = { accept: 'application/vnd.github+json', 'user-agent': name + '/' + version }
+    if (conditional && etag) headers['if-none-match'] = etag
+    const response = await fetchImpl(url, { headers, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) })
+    if (conditional && response.status === 304 && release) return release
+    if (!response.ok) throw Error('GitHub HTTP ' + response.status)
+    const data = await response.json()
+    if (conditional) {
+      etag = response.headers?.get('etag')
+      release = data
+    }
+    return data
   }
 
   async function fromGithub() {
-    const data = await requestJson(githubUrl, 'application/vnd.github+json')
-    if (data?.draft || data?.prerelease) throw Error('github: no stable release')
-    const latest = typeof data?.tag_name === 'string' ? data.tag_name.trim() : ''
-    if (parseVersion(latest) === null) throw Error('github: invalid tag')
-    return {
-      source: 'github',
-      latest,
-      url: typeof data?.html_url === 'string' && data.html_url !== '' ? data.html_url : releaseUrl,
-      publishedAt: typeof data?.published_at === 'string' ? data.published_at : null,
-      notes: typeof data?.body === 'string' ? data.body.slice(0, UPDATE_NOTES_CHARS) : '',
+    const data = await request(githubUrl, true)
+    const tag = data?.tag_name
+    if (data?.draft || data?.prerelease || typeof tag !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(tag)) {
+      throw Error('GitHub: no stable release')
     }
+    return {
+      source: 'github', latest: tag.replace(/^v/, ''),
+      url: releaseUrl + '/tag/' + tag,
+      publishedAt: typeof data.published_at === 'string' ? data.published_at : null,
+      notes: typeof data.body === 'string' ? data.body.slice(0, UPDATE_NOTES_CHARS) : '',
+    }
+  }
+
+  async function target(latest) {
+    const current = await check({ refresh: true })
+    if (!current.hasUpdate || current.latest !== latest) throw Error('Release changed')
+    const api = 'https://api.github.com/repos/' + UPDATE_REPO
+    const tag = current.url.split('/').pop()
+    let { object } = await request(api + '/git/ref/tags/' + tag)
+    const valid = sha => typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha)
+    if (object?.type === 'tag' && valid(object.sha)) object = (await request(api + '/git/tags/' + object.sha)).object
+    if (object?.type !== 'commit' || !valid(object.sha)) throw Error('Invalid release commit')
+    const manifest = await request('https://raw.githubusercontent.com/' + UPDATE_REPO + '/' + object.sha + '/package.json')
+    if (manifest.name !== name || manifest.version !== latest) throw Error('Release mismatch')
+    return UPDATE_SOURCE + '#' + object.sha
   }
 
   async function check({ refresh = false } = {}) {
@@ -247,14 +257,7 @@ export function createUpdateChecker({
     const run = (async () => {
       let info = null
       let failure = ''
-      for (const source of [fromNpm, fromGithub]) {
-        try {
-          info = await source()
-          break
-        } catch (error) {
-          failure = error instanceof Error ? error.message : String(error)
-        }
-      }
+      try { info = await fromGithub() } catch (error) { failure = error.message }
       if (!info) {
         const result = {
           ok: false, current: version, error: failure || 'update check failed',
@@ -273,7 +276,6 @@ export function createUpdateChecker({
         url: info.url,
         publishedAt: info.publishedAt,
         notes: info.notes,
-        command: UPDATE_COMMAND,
         checkedAt: new Date(now()).toISOString(),
       }
       cache = { expiresAt: now() + cacheMs, result }
@@ -287,7 +289,42 @@ export function createUpdateChecker({
     }
   }
 
-  return { check }
+  return { check, target }
+}
+
+// Only migrate the original desktop installation when its exact rollback commit is known.
+async function installedSpec() {
+  const lock = await readFile(new URL('../../pnpm-lock.yaml', import.meta.url), 'utf8')
+  const match = /^      dsh-super-conductor:\r?\n        specifier: github:xwl90de\/dsh-super-conductor\r?\n        version: https:\/\/codeload\.github\.com\/xwl90de\/dsh-super-conductor\/tar\.gz\/([a-f0-9]{40})\r?$/m.exec(lock)
+  return match && UPDATE_SOURCE + '#' + match[1]
+}
+
+async function updateMode(manager, version, rollbackSpec) {
+  if (!manager?.updateBundle) return {}
+  const bundle = (await manager.listBundles()).find(b => b.name === name)
+  if (!bundle?.installed || bundle.version !== version || bundle.availability !== 'profile' ||
+      bundle.readOnlyReason || bundle.official || bundle.error || !bundle.enabled || !bundle.removable) return {}
+  if (bundle.update === 'git' && /^github:xwl90de\/dsh-super-conductor#[a-f0-9]{40}$/.test(bundle.source)) return { mode: 'git' }
+  if (bundle.source === UPDATE_SOURCE && manager.installBundle && manager.removeBundle) {
+    const previous = await rollbackSpec()
+    if (previous) return { mode: 'migrate', previous }
+  }
+  return {}
+}
+
+async function migrate(manager, previous, version, spec, latest) {
+  const install = (source, expected) => manager.installBundle(source, { enabled: true, expected: { name, version: expected } })
+  const removal = await manager.removeBundle(name)
+  if (!['applied', 'restart-required'].includes(removal.application)) return { result: removal }
+  let result
+  try { result = await install(spec, latest) } catch { result = { application: 'failed' } }
+  if (['applied', 'restart-required'].includes(result.application)) {
+    return { result: removal.application === 'restart-required' ? removal : result }
+  }
+  try {
+    if (result.stage === 'enable') await manager.removeBundle(name)
+    return { result, restore: await install(previous, version) }
+  } catch { return { result, restore: { application: 'failed' } } }
 }
 
 /* ------------------------------------------------------------------ */
@@ -334,10 +371,35 @@ async function readJsonBody(req) {
  *   GET  /conductor/state            -> registry snapshot
  *   GET  /conductor/availability     -> binary availability (not authentication)
  *   GET  /conductor/run?id=...       -> one run with full tails
+ *   POST /conductor/update {latest,mode} -> install the verified release via DSH
  *   POST /conductor/cancel {id}      -> request process-tree termination
  *   POST /conductor/settings {historyLimit} -> persist retention
  */
-export function createConductorHandler({ connection, store, version = PACKAGE_VERSION, agents = [], assetDirectory = new URL('./assets/', import.meta.url), persistSettings = writeSettings, getSubprocess = () => null, probeAgents = AGENTS, platform = process.platform, groups = null, lead = null, bots = null, catalog = null, native = null, updateChecker = createUpdateChecker({ version }) } = {}) {
+export function createConductorHandler({ connection, store, version = PACKAGE_VERSION, agents = [], assetDirectory = new URL('./assets/', import.meta.url), persistSettings = writeSettings, getSubprocess = () => null, probeAgents = AGENTS, platform = process.platform, groups = null, lead = null, bots = null, catalog = null, native = null, getManager = () => null, rollbackSpec = installedSpec, updateChecker = createUpdateChecker({ version }) } = {}) {
+  let installing = false
+  const busy = () => store.snapshot().active.length || native?.isBusy?.()
+  async function install(payload) {
+    if (installing || busy()) return 'busy'
+    installing = true
+    try {
+      const manager = getManager()
+      const { mode, previous } = await updateMode(manager, version, rollbackSpec)
+      if (!mode || mode !== payload?.mode) return 'unsupported'
+      const spec = await updateChecker.target(payload.latest)
+      // Recheck after network I/O before removing an unpinned installation.
+      if (mode === 'migrate' && (await updateMode(manager, version, rollbackSpec)).previous !== previous) return 'unsupported'
+      if (busy()) return 'busy'
+      const { result, restore } = mode === 'migrate'
+        ? await migrate(manager, previous, version, spec, payload.latest)
+        : await manager.updateBundle(name, payload.latest, { spec })
+      if (restore) return ['applied', 'restart-required'].includes(restore.application) ? 'restored' : 'restoreFailed'
+      if (!['restart-required', 'applied'].includes(result.application)) return 'failed'
+      const updated = (await manager.listBundles()).find(b => b.name === name)
+      if (!updated?.installed || updated.version !== payload.latest) return 'verify'
+      return result.application === 'restart-required' ? 'restart' : 'reload'
+    } catch { return 'failed' } finally { installing = false }
+  }
+
   return async function conductorHandler(req, res, peer) {
     // Require the host's source and credential checks on every path, including assets.
     let admission
@@ -433,12 +495,26 @@ export function createConductorHandler({ connection, store, version = PACKAGE_VE
         sendJson(res, 200, { ...store.snapshot(), version, agents })
         return
       }
+      if (req.method === 'POST' && route === '/update') {
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
+          sendJson(res, 415, { ok: false })
+          return
+        }
+        const status = await install(await readJsonBody(req))
+        sendJson(res, 200, { ok: ['reload', 'restart'].includes(status), status })
+        return
+      }
       if (req.method === 'GET' && route === '/update-check') {
         let result
         try {
           result = await updateChecker.check({ refresh: url.searchParams.get('refresh') === '1' })
         } catch (error) {
           result = { ok: false, current: version, error: error instanceof Error ? error.message : String(error), checkedAt: new Date().toISOString() }
+        }
+        if (result.hasUpdate) {
+          let mode
+          try { mode = (await updateMode(getManager(), version, rollbackSpec)).mode } catch { /* read-only host */ }
+          result = { ...result, mode: mode || 'unsupported' }
         }
         sendJson(res, 200, result)
         return
@@ -752,6 +828,7 @@ export function apply(ctx) {
           agents: AGENTS.map((agent) => ({ id: agent.id, name: agent.name })),
           persistSettings: null,
           getSubprocess: () => ctx.get('subprocess'),
+          getManager: () => webCtx.get('pluginManager'),
         })
         const unregister = webCtx.webServer.register({ kind: 'prefix', path: CONDUCTOR_PREFIX, auth: 'required', handler })
         const stopQuestions = ctx.on?.('user-questions/request',

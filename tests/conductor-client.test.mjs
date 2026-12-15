@@ -666,3 +666,64 @@ test('the model picker uses brand icons in the trigger and menu and falls back t
     else assert.deepEqual(rendered.find(node => node.props.className === 'dshc-model-icon').children, ['U'])
   }
 })
+
+test('Commander asks before migration and offers reload only after the host applies it', async t => {
+  const { dock, render } = commanderFixture()
+  dock().button('检查更新').props.onClick()
+  const banner = render(dock().find(node => node.type?.name === 'UpdateBanner'))
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push({ url, init })
+    return { ok: true, json: async () => init.method === 'POST'
+      ? { ok: true, status: 'reload' }
+      : { ok: true, hasUpdate: true, current: '0.8.3', latest: '0.8.4', mode: 'migrate' } }
+  })
+  const cleanup = banner().effects[0]()
+  t.after(cleanup)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].url, '/conductor/update-check?refresh=1')
+  assert.ok(!banner().button('重新加载界面'))
+  await banner().button('确认迁移并更新').props.onClick()
+  assert.equal(requests[1].url, '/conductor/update')
+  assert.deepEqual(JSON.parse(requests[1].init.body), { latest: '0.8.4', mode: 'migrate' })
+  assert.ok(banner().button('重新加载界面'))
+})
+
+test('automatic installation is opt-in and respects skipped releases and migration consent', async t => {
+  const oldWindow = globalThis.window
+  const prefs = new Map()
+  globalThis.window = { localStorage: { getItem: key => prefs.get(key) } }
+  t.after(() => { if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow })
+  let installs = 0
+  let mode = 'git'
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    if (init.method === 'POST') {
+      installs++
+      return { ok: true, json: async () => ({ ok: true, status: 'restart' }) }
+    }
+    return { ok: true, json: async () => ({ ok: true, hasUpdate: true, latest: '0.9.0', mode }) }
+  })
+  const { dock, render } = commanderFixture()
+  const check = async () => {
+    const banner = render(dock().find(node => node.type?.name === 'UpdateBanner'))
+    const cleanup = banner().effects[0]()
+    await new Promise(resolve => setImmediate(resolve))
+    cleanup()
+    return banner()
+  }
+  await check()
+  assert.equal(installs, 0)
+  prefs.set('dshc.update.auto', '1')
+  prefs.set('dshc.update.skip', '0.9.0')
+  await check()
+  assert.equal(installs, 0)
+  prefs.delete('dshc.update.skip')
+  mode = 'migrate'
+  await check()
+  assert.equal(installs, 0)
+  mode = 'git'
+  const view = await check()
+  assert.equal(installs, 1)
+  assert.ok(view.find(node => node.props.role === 'status' && node.children[0].includes('重启')))
+})
