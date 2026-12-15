@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: '发布正式版（例 0.8.4，留空仅运行测试）'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -42,3 +47,27 @@ jobs:
       - name: Dynamic plugin syntax
         run: |
           node -e "const fs = require('node:fs'); new Function(fs.readFileSync('conductor-dynamic.js', 'utf8')); console.log('dynamic syntax ok')"
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_version != ''
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.release_version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          test "$(node -p "require('./package.json').version")" = "$VERSION"
+          notes="docs/releases/$VERSION.md"
+          test -s "$notes"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" --silent
+          gh release create "v$VERSION" --verify-tag --latest \
+            --title "v$VERSION $(head -1 "$notes" | sed 's/^# //')" --notes-file "$notes"
