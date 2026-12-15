@@ -1,5 +1,5 @@
 /**
- * Browser half of dsh-agent-conductor: 大肥鱼指挥官 (Big Fat Fish Commander).
+ * Browser half of dsh-super-conductor: 大肥鱼指挥官 (Big Fat Fish Commander).
  *
  * A full page in the layout's `main` slot plus one navigation row in the
  * left `sidebar.panellist` — the same pair the shipped Plugins page and
@@ -10,14 +10,14 @@
  * built-in 更多 menu. The fleet uses original character artwork bundled with the plugin.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-agent-conductor',
+  id: 'dsh-super-conductor',
   factory: (require) => {
     var module = { exports: {} }
     var exports = module.exports
     const React = require('react')
     const h = React.createElement
 
-    const STYLE_ID = 'dsh-agent-conductor-style'
+    const STYLE_ID = 'dsh-super-conductor-style'
     const PANEL_ID = 'conductor'
     const GROUP_PANEL_ID = 'conductor-groups'
     const FLEET_PANEL_ID = 'conductor-fleet'
@@ -3877,7 +3877,7 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
     function apply(ctx) {
       ensureStyles()
       if (ctx.locale !== undefined) {
-        ctx.effect(() => ctx.locale.register(NS, COPY), 'dsh-agent-conductor: dictionaries')
+        ctx.effect(() => ctx.locale.register(NS, COPY), 'dsh-super-conductor: dictionaries')
         t = ctx.locale.bind(NS)
       }
       ctx.inject?.(['inputTriggers'], scope => scope.effect(() => scope.inputTriggers.registerSource({
@@ -3962,7 +3962,7 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       }, App))
     }
 
-    exports.name = 'dsh-agent-conductor'
+    exports.name = 'dsh-super-conductor'
     exports.apply = apply
     exports.inject = ['slots', 'locale', 'uiWorkspace']
     return module.exports

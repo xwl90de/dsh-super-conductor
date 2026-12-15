@@ -1,10 +1,10 @@
-# dsh-agent-conductor
+# dsh-super-conductor
 
 **Group chats, reusable Bots, and external CLI dispatch inside DeepSeek Harness.**
 
 [简体中文](docs/lang/README_ZH.md) · [Install](#install-in-dsh) · [Interface language](#interface-language) · [Navigate Commander](#navigate-commander) · [CLI dispatch](#dispatch-to-external-clis)
 
-[![CI](https://github.com/MJorgin/dsh-agent-conductor/actions/workflows/ci.yml/badge.svg)](https://github.com/MJorgin/dsh-agent-conductor/actions/workflows/ci.yml)
+[![CI](https://github.com/xwl90de/dsh-super-conductor/actions/workflows/ci.yml/badge.svg)](https://github.com/xwl90de/dsh-super-conductor/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ![Three-column DSH workspace with the native sidebar, the Commander column, and a group conversation](docs/images/group-chat.png)
@@ -13,16 +13,16 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 ## Install in DSH
 
-**Upgrade to 0.8.0 or later** for DSH access checks on all Commander HTTP routes. Verify the installed version in Plugins. See [npm](https://www.npmjs.com/package/dsh-agent-conductor) or [GitHub Releases](https://github.com/MJorgin/dsh-agent-conductor/releases) for packaged builds.
+**Upgrade to 0.8.0 or later** for DSH access checks on all Commander HTTP routes. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
 
 1. In DSH, open **插件** (Plugins) → **已安装** (Installed) → **添加插件** (Add plugin).
-2. Enter `https://github.com/MJorgin/dsh-agent-conductor` as the source and install it.
+2. Enter `https://github.com/xwl90de/dsh-super-conductor` as the source and install it.
 3. Restart DSH if prompted, then open **Commander · Chats & Bots** (**指挥官 · 群聊与 Bot**) in the left sidebar.
 
 The CLI equivalent installs the bundle into the desktop profile:
 
 ```sh
-dsh plugin --profile desktop add github:MJorgin/dsh-agent-conductor
+dsh plugin --profile desktop add github:xwl90de/dsh-super-conductor
 ```
 
 The native group-chat integration was tested with DSH 0.2.3-alpha.2. All `/conductor` routes require DSH host admission through `connection.admit` and an owner session. The panel denies access if verification is unavailable.

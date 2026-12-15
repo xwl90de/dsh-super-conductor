@@ -1,5 +1,5 @@
 {
-  "name": "dsh-agent-conductor",
+  "name": "dsh-super-conductor",
   "version": "0.8.0",
   "description": "Commander for DeepSeek Harness: native group chats, reusable Bots and private conversations, with in-session dispatch to 12 external agent CLIs.",
   "type": "module",
@@ -34,11 +34,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MJorgin/dsh-agent-conductor.git"
+    "url": "git+https://github.com/xwl90de/dsh-super-conductor.git"
   },
-  "homepage": "https://github.com/MJorgin/dsh-agent-conductor#readme",
+  "homepage": "https://github.com/xwl90de/dsh-super-conductor#readme",
   "bugs": {
-    "url": "https://github.com/MJorgin/dsh-agent-conductor/issues"
+    "url": "https://github.com/xwl90de/dsh-super-conductor/issues"
   },
   "engines": {
     "node": ">=22.19.0"

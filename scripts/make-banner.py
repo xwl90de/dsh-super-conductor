@@ -14,7 +14,7 @@ GOLD_SOFT = (232, 205, 128)
 TEXT = (245, 247, 255)
 SUBTEXT = (208, 216, 246)
 
-TITLE = "dsh-agent-conductor"
+TITLE = "dsh-super-conductor"
 SUB_EN = "Dispatch work to 11 external agent CLIs from inside your DSH session"
 SUB_ZH = "在会话里指挥 11 家外部 agent CLI —— Codex · Claude Code · TraeCode 派活秒回"
 TAGS = ["Zero-install skill", "11 agent CLIs", "Auto-triggered", "Headless dispatch"]

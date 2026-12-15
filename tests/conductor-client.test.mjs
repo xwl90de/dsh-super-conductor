@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SOURCE = readFileSync(join(ROOT, 'client.js'), 'utf8')
-const MODULE_ID = 'dsh-agent-conductor'
+const MODULE_ID = 'dsh-super-conductor'
 
 function makeDocument(styleNodes = []) {
   return {

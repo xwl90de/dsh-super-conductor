@@ -1,5 +1,5 @@
 /**
- * dsh-agent-conductor (host half, bundle form).
+ * dsh-super-conductor (host half, bundle form).
  *
  * Two surfaces share one package:
  *   1. the `conductor_dispatch` tool — dispatch a self-contained task to one of
@@ -26,7 +26,7 @@ import { PROVIDER_LOGO_IDS, providerLogoSpec, providerSvgXml } from './vendor/ds
 import { createNativeGroups } from './conductor-native.js'
 import { createGroupBridge } from './conductor-bridge.js'
 
-export const name = 'dsh-agent-conductor'
+export const name = 'dsh-super-conductor'
 export const inject = ['tools', 'subprocess']
 
 const AGENTS = [
@@ -668,7 +668,7 @@ export function apply(ctx) {
     ctx.effect(() => ctx.on('session/event', (session, event) => {
       native.event(session?.id, event)
       bridge.handle(session?.id, event)
-    }), 'dsh-agent-conductor: group bridge')
+    }), 'dsh-super-conductor: group bridge')
   }
 
   const tool = {
@@ -960,7 +960,7 @@ export function apply(ctx) {
         const stopQuestions = ctx.on?.('user-questions/request',
           (request, next) => native.askGroupQuestion(request, next), { global: true, prepend: true })
         return () => { stopQuestions?.(); unregister() }
-      }, 'dsh-agent-conductor: /conductor routes')
+      }, 'dsh-super-conductor: /conductor routes')
     })
   }
 }

@@ -46,4 +46,4 @@
 ### 5. 兼容验证与 GitHub 更新
 
 - [ ] 运行 npm test、python3 -m unittest discover -s tests、npm pack --dry-run 和 git diff --check，核对发布包包含运行文件及第三方许可。
-- [ ] 对设计稿的桌面验收逐项记录结果，检查旧群迁移、权限及模型不可用时的反馈，只提交相关变更。推送到 MJorgin/dsh-agent-conductor 后比对远端提交。
+- [ ] 对设计稿的桌面验收逐项记录结果，检查旧群迁移、权限及模型不可用时的反馈，只提交相关变更。推送到 xwl90de/dsh-super-conductor 后比对远端提交。

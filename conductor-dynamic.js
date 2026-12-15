@@ -1,4 +1,4 @@
-// dsh-agent-conductor · 动态插件版（热更新路线）
+// dsh-super-conductor · 动态插件版（热更新路线）
 //
 // 用法：把本文件的函数体（return { ... } 部分）作为 cordis_define 的
 // code.host 在 DSH 会话里定义并运行。全程不写 profile、不重启 dsh，

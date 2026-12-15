@@ -1,10 +1,10 @@
-# dsh-agent-conductor · 大肥鱼指挥官
+# dsh-super-conductor · 大肥鱼指挥官
 
 **在 DeepSeek Harness 里建群、管理 Bot，也可以派任务给外部 CLI。**
 
 [English](../../README.md) · [安装](#在-dsh-中安装) · [界面语言](#界面语言) · [指挥官导航](#指挥官导航) · [外部-cli-派遣](#外部-cli-派遣)
 
-[![CI](https://github.com/MJorgin/dsh-agent-conductor/actions/workflows/ci.yml/badge.svg)](https://github.com/MJorgin/dsh-agent-conductor/actions/workflows/ci.yml)
+[![CI](https://github.com/xwl90de/dsh-super-conductor/actions/workflows/ci.yml/badge.svg)](https://github.com/xwl90de/dsh-super-conductor/actions/workflows/ci.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 
 ![DSH 群聊三栏，左侧是工作区和原生会话，中间是指挥官，右侧是群聊消息和原生发送栏](../images/group-chat.png)
@@ -13,16 +13,16 @@
 
 ## 在 DSH 中安装
 
-**请升级到 0.8.0 或更高版本**，以便由 DSH 校验指挥官所有 HTTP 路由的访问权限。安装后可在「插件」中核对版本。[npm 安装包](https://www.npmjs.com/package/dsh-agent-conductor) · [GitHub 发布页](https://github.com/MJorgin/dsh-agent-conductor/releases)
+**请升级到 0.8.0 或更高版本**，以便由 DSH 校验指挥官所有 HTTP 路由的访问权限。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
 
 1. 在 DSH 左栏打开「插件」，进入「已安装」，点击「添加插件」。
-2. 输入 `https://github.com/MJorgin/dsh-agent-conductor`，点「安装」。
+2. 输入 `https://github.com/xwl90de/dsh-super-conductor`，点「安装」。
 3. 如有提示，重启 DSH，再从左栏打开「**指挥官 · 群聊与 Bot**」。
 
 命令行也可以把插件装到桌面配置。
 
 ```sh
-dsh plugin --profile desktop add github:MJorgin/dsh-agent-conductor
+dsh plugin --profile desktop add github:xwl90de/dsh-super-conductor
 ```
 
 原生群聊已在 DSH 0.2.3-alpha.2 上验证。所有 `/conductor` 路由均通过 DSH 宿主的 `connection.admit` 校验请求，且仅允许所有者会话访问。鉴权不可用时，面板会拒绝访问。
