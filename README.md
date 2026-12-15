@@ -13,12 +13,13 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 ## What's new
 
+- **v0.8.3** — Codex and Claude Code Bots resume separate sessions in each chat, accept tasks over stdin and show live progress. Windows can now launch more npm-installed CLIs. All 12 CLI definitions share one configuration.
 - **v0.8.2** — Compatibility fixes: Commander now loads on DSH 0.2.2-rc.5 and other hosts that do not provide the `connection.authentication` service, and on Windows it detects and launches the native `codex.exe` behind npm's `codex.cmd` shim so Codex availability checks and dispatch work.
 - **v0.8.1** — Update reminder: on startup, Commander checks npm and GitHub Releases for a newer version and shows a banner in the Commander sidebar. Choose **Update** to view release notes and the upgrade command, **Later** to dismiss it for this session, or **Skip this version** to ignore that release.
 
 ## Install in DSH
 
-**Upgrade to 0.8.2 or later** for DSH 0.2.2-rc.5 compatibility, Windows Codex detection, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
+**Upgrade to 0.8.3 or later** for CLI session continuity, DSH 0.2.2-rc.5 compatibility, Windows Codex detection, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
 
 1. In DSH, open **插件** (Plugins) → **已安装** (Installed) → **添加插件** (Add plugin).
 2. Enter `https://github.com/xwl90de/dsh-super-conductor` as the source and install it.
@@ -77,6 +78,8 @@ Open **CLI connections** at the bottom of the middle column or choose a CLI in *
 
 Select **Create CLI Bot** on a saved connection to preselect it. Add it as a group member and select a model Bot as the supervisor. You can mention the CLI Bot directly or have the supervisor delegate and summarize its result. CLI Bots accept text tasks, including paths to files in the group's workspace. Each dispatch uses context from the current conversation, applicable project rules, and the Bot's general preferences.
 
+Codex and Claude Code keep a separate native session for each Bot in each group or direct chat. Sessions resume after restart. Tasks go through stdin. Progress messages show thinking status, tool calls and file changes, followed by the final answer. Other CLIs continue to receive conversation context as text.
+
 ### Dispatch a separate task
 
 Open **Fleet → Fleet activity** to see which CLIs DSH can find and follow runs started through `conductor_dispatch`. **Connect** and **Dispatch** open editable DSH drafts. Review the workspace and task before sending.
@@ -111,13 +114,15 @@ The target CLI receives the task and a working directory. Include the relevant c
 
 - The bundle uses the active session's workspace first and falls back to `CONDUCTOR_CWD` when needed. The standalone script uses `CONDUCTOR_CWD` when set.
 - Set `CONDUCTOR_CODEX_MODEL` to override the Codex model. See the [Skill reference](skills/conductor/SKILL.md) for configuration details.
-- On Windows, use the standalone Skill for CLIs available only through npm `.cmd` shims.
+- On Windows, standard npm shims are resolved to native executables or Node.js scripts. For custom batch wrappers, configure a native executable.
 
 </details>
 
 ## Data and verification
 
 Group settings and history are stored by your DSH instance. Messages and attachments sent to a Bot use its configured model connection. Tasks sent to external CLIs go to those tools and their providers. Avoid including credentials in messages or dispatch prompts.
+
+Edit CLI definitions in `skills/conductor/scripts/dispatch.json`. Keep that file beside `dispatch.py` when copying the standalone Skill. After changing the definitions or `conductor-dispatch.js`, run `npm run build:dynamic` to refresh the standalone plugin. Tests check that the generated file matches its sources.
 
 ```sh
 npm test

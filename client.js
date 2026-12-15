@@ -3436,6 +3436,8 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       const { MarkdownText } = require('@deepseek-ai/dsh-client-ui-primitives')
       return h('div', { className: 'dshc-group-replies' }, ...lines.map((line, index) => {
         const isLead = Boolean(room && line.bot?.id === room.leadId)
+        if (line.label?.startsWith('CLI · ')) return h('div', { key: index, className: 'dshc-group-progress', role: 'status' },
+          h('strong', null, line.label), h('p', null, line.text))
         if (line.progress) return h('div', { key: index, className: 'dshc-group-progress' },
           h('div', null, h('strong', null, t('主管分工')), h('span', null, line.identity)),
           h('p', null, line.text),

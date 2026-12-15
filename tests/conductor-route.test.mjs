@@ -137,7 +137,7 @@ test('hosts without connection.authentication (DSH 0.2.2-rc.5) still mount the p
   assert.equal(res.statusCode, 200)
   const json = JSON.parse(res.body)
   assert.ok(Array.isArray(json.active))
-  assert.equal(json.version, '0.8.2')
+  assert.equal(json.version, '0.8.3')
 })
 
 test('host admission fails closed and never exposes verifier errors', async () => {

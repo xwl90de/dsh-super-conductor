@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict'
 import { EventEmitter, getEventListeners } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -304,6 +304,7 @@ for (const [label, loader] of LOADERS) {
     assert.equal(output, 'done')
     assert.equal(state.subprocess.spec.argv[0], '/opt/shims/claude-code')
     assert.equal(state.subprocess.spec.argv[1], '-p')
+    assert.deepEqual(state.subprocess.spec.stdio.stdin, { data: 'hello' })
   })
 
   test(`${label}: dry-run previews the host-resolved executable`, async () => {
@@ -334,7 +335,7 @@ for (const [label, loader] of LOADERS) {
       await tool.execute({ agent: 'codex', task: 'do the thing' }, EXEC)
       assert.deepEqual(
         state.subprocess.spec.argv.slice(0, 5),
-        ['codex', 'exec', '-m', 'gpt-5-codex', 'do the thing'],
+        ['codex', 'exec', '-m', 'gpt-5-codex', '-'],
       )
     } finally {
       if (previous === undefined) delete process.env.CONDUCTOR_CODEX_MODEL
@@ -353,3 +354,78 @@ for (const [label, loader] of LOADERS) {
     assert.ok(output.endsWith(payload.slice(-(TAIL_CHARS - 1))), 'tail after the dropped half is kept')
   })
 }
+
+test('Codex resumes the exact thread, sends long prompts via stdin and separates progress from the answer', async () => {
+  const { state, tool } = loadIndexTool()
+  const events = [
+    { type: 'thread.started', thread_id: 'abc-123' },
+    { type: 'turn.started' },
+    { type: 'item.started', item: { type: 'command_execution', command: 'private' } },
+    { type: 'item.completed', item: { type: 'file_change', changes: [{ path: 'demo.js' }] } },
+    { type: 'item.completed', item: { type: 'agent_message', text: 'done' } },
+  ]
+  state.subprocess = fakeSubprocess(chunkify(events.map(e => JSON.stringify(e)).join('\n'), 7))
+  const task = '长文本 &'.repeat(10000)
+  const status = []
+  let saved
+  const result = await tool.execute({ agent: 'codex', task }, EXEC, {
+    connection: { model: 'test' }, sessionId: 'abc-123', onSession(id) { saved = id }, progress: text => status.push(text),
+  })
+  assert.deepEqual(state.subprocess.spec.argv, ['codex', 'exec', 'resume', '-m', 'test', '--json', 'abc-123', '-'])
+  assert.deepEqual(state.subprocess.spec.stdio.stdin, { data: task })
+  assert.equal(saved, 'abc-123')
+  assert.deepEqual(status, ['思考中', '调用工具 · 命令行', '文件变更 · demo.js'])
+  assert.equal(result, 'done')
+})
+
+test('Claude Code captures session IDs and only returns the final result', async () => {
+  const { state, tool } = loadIndexTool()
+  state.subprocess = fakeSubprocess([
+    '{"type":"system","subtype":"init","session_id":"new-id"}\n',
+    '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"private"},{"type":"tool_use","name":"Edit","input":{"file_path":"a.js"}}]}}\n',
+    '{"type":"result","result":"ok"}\n',
+  ])
+  const status = []
+  let saved
+  const args = { agent: 'claude-code', task: 'hi' }
+  const result = await tool.execute(args, EXEC, { connection: {}, onSession(id) { saved = id }, progress: text => status.push(text) })
+  assert.equal(result, 'ok')
+  assert.equal(saved, 'new-id')
+  assert.deepEqual(status, ['思考中', '请求修改文件 · a.js'])
+  state.subprocess = fakeSubprocess(['{"type":"result","is_error":true,"result":"failed"}'])
+  await assert.rejects(tool.execute(args, EXEC, { connection: {}, sessionId: saved }), /failed/)
+  assert.deepEqual(state.subprocess.spec.argv.slice(-2), ['--resume', 'new-id'])
+})
+
+for (const [label, loader] of LOADERS) test(label + ' resolves npm script and exe shims without cmd.exe', { skip: process.platform !== 'win32' }, async () => {
+  const { state, tool } = loader()
+  const dir = mkdtempSync(join(testHome, 'npm prefix '))
+  mkdirSync(join(dir, 'node_modules'))
+  const shim = join(dir, 'fake.cmd')
+  for (const file of ['app.mjs', 'app.exe']) {
+    const entry = join(dir, 'node_modules', file)
+    writeFileSync(entry, '')
+    writeFileSync(shim, '"%dp0%\\node_modules\\' + file + '" %*\r\n')
+    state.subprocess = fakeSubprocess(['ok'])
+    state.subprocess.resolveExecutable = async name => name === 'node.exe' ? process.execPath : shim
+    await tool.execute({ agent: 'omp', task: 'hi & bye' }, EXEC)
+    assert.deepEqual(state.subprocess.spec.argv, [...(file.endsWith('exe') ? [] : [process.execPath]), entry, '-p', 'hi & bye'])
+  }
+})
+
+test('every CLI delivers the task exactly once through the configured input in both plugins', async () => {
+  const { agents } = JSON.parse(readFileSync(join(ROOT, 'skills/conductor/scripts/dispatch.json'), 'utf8'))
+  assert.equal(new Set(agents.map(agent => agent.id)).size, agents.length)
+  const task = '测试 $& {task}\nsecond line'
+  for (const [, loader] of LOADERS) {
+    const { state, tool } = loader()
+    for (const agent of agents) {
+      state.subprocess = fakeSubprocess(['ok'])
+      await tool.execute({ agent: agent.id, task }, EXEC)
+      const { argv, stdio } = state.subprocess.spec
+      assert.equal(argv[0], agent.argv[0])
+      assert.deepEqual(argv.filter(arg => arg.includes(task)), agent.stdin ? [] : [task], agent.id)
+      assert.deepEqual(stdio.stdin, agent.stdin ? { data: task } : 'pipe', agent.id)
+    }
+  }
+})

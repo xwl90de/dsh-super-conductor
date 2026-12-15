@@ -13,12 +13,13 @@
 
 ## 更新内容
 
+- **v0.8.3** — Codex 和 Claude Code Bot 按群聊和私聊分别续聊，通过标准输入接收任务，并实时显示工具调用和文件变更。Windows 支持更多 npm 安装的 CLI，12 个 CLI 共用一份配置。
 - **v0.8.2** — 兼容性修复：在 DSH 0.2.2-rc.5 等未提供 `connection.authentication` 服务的旧宿主上也能正常注册并加载指挥官；Windows 下自动识别并启动 npm `codex.cmd` shim 背后的原生 `codex.exe`，Codex 检测与派活均可正常使用。
 - **v0.8.1** — 新增更新提醒功能：启动时比对 npm 与 GitHub Releases 的最新版本，在指挥官侧栏顶部提示新版本。可选择「更新」查看更新说明与升级命令、「稍后」本次会话不再提示，或「跳过此版本」忽略该版本。
 
 ## 在 DSH 中安装
 
-**请升级到 0.8.2 或更高版本**，以兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
+**请升级到 0.8.3 或更高版本**，以使用 CLI 续聊功能、兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
 
 1. 在 DSH 左栏打开「插件」，进入「已安装」，点击「添加插件」。
 2. 输入 `https://github.com/xwl90de/dsh-super-conductor`，点「安装」。
@@ -79,6 +80,8 @@ dsh plugin --profile desktop add github:xwl90de/dsh-super-conductor
 
 CLI Bot 的私聊、不同群的消息和分工分别保留。派工只带入当前会话的相关文字、适用的项目规则和 Bot 的通用偏好。
 
+Codex 和 Claude Code 按会话和 Bot 分别保存原生会话 ID，重启后可继续对话。任务通过标准输入传递。聊天中会显示思考状态、工具调用、文件变更和最终答复。其他 CLI 继续使用文字上下文。
+
 ### 单独派遣
 
 打开「舰队 → 派工记录」，可查看本机能找到哪些 CLI，以及通过 `conductor_dispatch` 发出的任务进度。「连接」和「派遣」会打开一条可编辑的 DSH 草稿，核对工作区和任务后再发送。
@@ -113,13 +116,15 @@ python3 skills/conductor/scripts/dispatch.py --timeout-minutes 60 omp "检查这
 
 - 插件优先使用当前会话的工作区，取不到时读取 `CONDUCTOR_CWD`。单独运行脚本时，可用这个变量指定工作目录。
 - 可用 `CONDUCTOR_CODEX_MODEL` 指定 Codex 模型。配置方式见 [Skill 说明](../../skills/conductor/SKILL.md)。
-- Windows 上如果某个 CLI 只提供 npm 的 `.cmd` 启动入口，可用独立 Skill 派遣。
+- Windows 上会自动解析标准 npm 启动脚本，直接运行原生程序或通过 Node.js 启动脚本。自定义批处理请改配原生可执行文件。
 
 </details>
 
 ## 数据与验证
 
 群设置和历史由你的 DSH 实例保存。发给 Bot 的消息和附件会走该 Bot 配置的模型连接；派给外部 CLI 的任务会交给相应的 CLI 和服务商。发消息或派任务时请避免附带密钥。
+
+CLI 定义统一维护在 `skills/conductor/scripts/dispatch.json`。单独复制 Skill 时，请将此文件与 `dispatch.py` 放在同一目录。修改定义或 `conductor-dispatch.js` 后，运行 `npm run build:dynamic` 重新生成动态插件。测试会检查生成文件是否同步。
 
 ```sh
 npm test

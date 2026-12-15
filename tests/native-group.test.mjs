@@ -122,6 +122,8 @@ test('CLI Bot mentions and supervisor work use only the active conversation', as
       async check(connection) { return { status: connection.executable ? 'available' : 'missing' } },
       async run(input) {
         runs.push(input)
+        input.progress('思考中')
+        if (!input.sessionId) input.onSession('thread-' + runs.length)
         if (fail) throw Object.assign(Error('CLI 超时'), { summary: 'CLI 超时', partialOutput: '超时前已有结果' })
         return 'CLI 结果 ' + runs.length
       },
@@ -154,7 +156,11 @@ test('CLI Bot mentions and supervisor work use only the active conversation', as
   assert.match(await send(room.id, 'a', '@核查鱼 甲群机密任务'), /核查鱼-Oh My Pi.*\n\nCLI 结果 1/)
   assert.match(await send(sessionId, 'd', '私聊机密任务'), /CLI 结果 2/)
   assert.match(await send(other.id, 'b', '@核查鱼 乙群任务'), /CLI 结果 3/)
+  assert.deepEqual(runs.map(run => run.sessionId), [undefined, undefined, undefined])
+  native = createNativeGroups(config)
   const summary = await send(room.id, 's', '请主管安排核查')
+  assert.equal(runs[3].sessionId, 'thread-1')
+  assert.match(summary, /思考中/)
   assert.match(summary, /分工.*核查鱼/)
   assert.match(summary, /主管汇总：done CLI 结果 4/)
   assert.match(runs[3].task, /复核数据/)

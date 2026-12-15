@@ -75,6 +75,7 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
   const botOf = id => state.bots.find(bot => bot.id === id)
   const connectionOf = id => connections.find(connection => connection.id === id)
   const cliAgent = id => cli?.agents.find(agent => agent.id === id)
+  const cliScope = (room, connection) => JSON.stringify([connection.id, connection.executable, room.workerCwd])
   const cliKey = (room, botId) => room.id + '/' + botId
   function visibleBot({ image, ...bot }) {
     const connection = bot.kind === 'cli' ? connectionOf(bot.connectionId) : undefined
@@ -597,7 +598,7 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
     }
   }
 
-  async function askCli(room, target, profile, member, content, references, signal, previous, assignment) {
+  async function askCli(room, target, profile, member, content, references, signal, previous, assignment, publish) {
     const connection = connectionOf(profile.connectionId)
     if (!connection || !cliAgent(connection.agentId)) throw Error('CLI 连接不可用，请重新绑定 Bot')
     if (content.some(block => block.type !== 'text') || references.length) {
@@ -621,19 +622,28 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       signal?.throwIfAborted()
       target.requestId ||= randomUUID()
       save()
-      const output = (await cli.run({ connection: { ...connection }, cwd: room.workerCwd, task, signal })).trim()
+      const scope = cliScope(room, connection)
+      const output = (await cli.run({
+        connection: { ...connection }, cwd: room.workerCwd, task, signal,
+        sessionId: member.cliSession?.scope === scope ? member.cliSession.id : undefined,
+        onSession(id) { member.cliSession = { scope, id } },
+        progress(label) {
+          publish('[conductor-bot:' + member.id + ']: #\n\n**CLI · ' + target.name + '**\n\n' +
+            label.replace(/[\r\n]/g, ' ').slice(0, 180))
+        },
+      })).trim()
       return output || '（CLI 无文字输出）'
     } finally {
       runningCli.delete(key)
     }
   }
 
-  async function ask(room, target, content, references, signal, previous, coordination = null, assignment = null) {
+  async function ask(room, target, content, references, signal, previous, coordination = null, assignment = null, publish) {
     const botId = target.memberId || target.id
     const profile = botOf(botId)
     const member = room.members.find(m => m.id === botId)
     if (!member || !profile) throw Error('Bot 已不可用')
-    if (profile.kind === 'cli') return askCli(room, target, profile, member, content, references, signal, previous, assignment)
+    if (profile.kind === 'cli') return askCli(room, target, profile, member, content, references, signal, previous, assignment, publish)
     if (!member.sessionId) {
       const cwd = room.workerCwd || (await controller().resolveAgent(room.id)).agent?.session.header.cwd
       if (!cwd) throw Error('无法确定群工作区目录')
@@ -825,7 +835,7 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
         publish('[conductor-bot:' + task.memberId + ']: #\n\n**分工 · ' + task.name + '**\n\n' + task.goal)
         try {
           const history = botOf(task.memberId)?.kind === 'cli' ? recent : previous
-          task.reply = (await ask(room, task, message.content, references, combined, history, null, task.goal)).slice(0, 12000)
+          task.reply = (await ask(room, task, message.content, references, combined, history, null, task.goal, publish)).slice(0, 12000)
           task.status = 'done'
         } catch (error) {
           task.status = 'failed'
@@ -884,8 +894,10 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
         ]).join('\n').slice(-12000)
         const coordination = round.coordinatorId === target.id && room.members.length > 1
           ? { room, target, message, references, signal, previous: delta, recent: previous, publish } : null
-        const isCli = botOf(target.id)?.kind === 'cli'
-        target.reply = (await ask(room, target, message.content, references, signal, isCli ? previous : delta, coordination)).slice(0, 20000)
+        const profile = botOf(target.id)
+        const connection = profile?.kind === 'cli' && connectionOf(profile.connectionId)
+        const fresh = connection && member.cliSession?.scope !== cliScope(room, connection)
+        target.reply = (await ask(room, target, message.content, references, signal, fresh ? previous : delta, coordination, null, publish)).slice(0, 20000)
         member.lastSeen = key
         delete target.error
         delete target.partial

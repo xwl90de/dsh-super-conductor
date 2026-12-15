@@ -4,6 +4,7 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -78,15 +79,22 @@ class ConductorDryRunTests(unittest.TestCase):
 
 
 class BuildArgvTests(unittest.TestCase):
+    def test_each_cli_has_one_task_input(self):
+        with mock.patch.object(dispatch, "load_conf", return_value=None):
+            for key, agent in dispatch.AGENTS.items():
+                with self.subTest(agent=key):
+                    argv = dispatch.build_argv(key, agent, "测试 $& {task}")
+                    self.assertEqual(argv.count("测试 $& {task}"), 0 if agent.get("stdin") else 1)
+
     def test_codex_model_override_is_inserted_after_exec(self):
         with mock.patch.object(dispatch, "load_conf", return_value="gpt-5-codex"):
             argv = dispatch.build_argv("codex", dispatch.AGENTS["codex"], "do it")
-        self.assertEqual(argv, ["codex", "exec", "-m", "gpt-5-codex", "do it"])
+        self.assertEqual(argv, ["codex", "exec", "-m", "gpt-5-codex", "-"])
 
     def test_other_agents_ignore_the_codex_override(self):
         with mock.patch.object(dispatch, "load_conf", return_value="gpt-5-codex"):
             argv = dispatch.build_argv("claude-code", dispatch.AGENTS["claude-code"], "hi")
-        self.assertEqual(argv, ["claude", "-p", "hi", "--output-format", "text"])
+        self.assertEqual(argv, ["claude", "-p", "--output-format", "text"])
 
 
 class ResolvedArgvTests(unittest.TestCase):
@@ -189,6 +197,17 @@ class RunAgentTests(unittest.TestCase):
         )
         self.assertTrue(timed_out)
         self.assertLess(time.monotonic() - started, 10)
+
+    def test_stdin_delivers_long_utf8_input(self):
+        text = "测试 & " * 15000
+        with tempfile.TemporaryFile() as source:
+            source.write(text.encode())
+            source.seek(0)
+            code, out, _, _ = dispatch.run_agent(
+                [sys.executable, "-c", "import sys; print(len(sys.stdin.buffer.read().decode()))"],
+                os.getcwd(), stdin=source)
+        self.assertEqual(code, 0)
+        self.assertEqual(int(out.head()), len(text))
 
     def test_stdin_is_closed_so_clis_do_not_hang(self):
         code = "import sys\ndata = sys.stdin.read()\nprint('stdin=' + repr(data))"

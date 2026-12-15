@@ -25,7 +25,10 @@
   * 输出在内存里有界：只保留头部 + 滚动尾部 + 真实总长度（与 bundle 版一致，
     agent CLI 的最终答案通常在最后）；超时会终止整个进程树，不留孤儿进程。
 """
+import json
 import os
+import re
+import tempfile
 import shlex
 import shutil
 import signal
@@ -34,54 +37,17 @@ import sys
 import threading
 from pathlib import Path
 
-MAX_OUTPUT_CHARS = 20_000
-HEAD_CHARS = int(MAX_OUTPUT_CHARS * 0.7)      # 14_000
-TAIL_CHARS = int(MAX_OUTPUT_CHARS * 0.25)     # 5_000
-STDERR_HEAD_CHARS = 4_000
-STDERR_TAIL_CHARS = 2_000
-ERROR_DETAIL_CHARS = 500
-DISPATCH_TIMEOUT_MINUTES = (30, 60, 120)
-DEFAULT_TIMEOUT_MINUTES = 30
+CONFIG = json.loads(Path(__file__).with_name("dispatch.json").read_text(encoding="utf-8"))
+AGENTS = {agent["id"]: agent for agent in CONFIG["agents"]}
+MAX_OUTPUT_CHARS = CONFIG["maxOutputChars"]
+HEAD_CHARS = int(MAX_OUTPUT_CHARS * CONFIG["outputHeadRatio"])
+TAIL_CHARS = int(MAX_OUTPUT_CHARS * CONFIG["outputTailRatio"])
+STDERR_HEAD_CHARS = CONFIG["stderrHeadChars"]
+STDERR_TAIL_CHARS = CONFIG["stderrTailChars"]
+ERROR_DETAIL_CHARS = CONFIG["errorDetailChars"]
+DISPATCH_TIMEOUT_MINUTES = CONFIG["timeoutMinutes"]
+DEFAULT_TIMEOUT_MINUTES = DISPATCH_TIMEOUT_MINUTES[0]
 VERSION_PROBE_TIMEOUT_SECONDS = 6
-
-AGENTS = {
-    "codex":        {"name": "Codex",       "argv": ["codex", "exec", "{task}"],
-                     "bin": "codex",
-                     "install": "npm i -g @openai/codex（或软链已有 codex-cli：ln -s ~/.codex/plugins/.plugin-appserver/codex ~/.local/bin/codex）"},
-    "claude-code":  {"name": "Claude Code", "argv": ["claude", "-p", "{task}", "--output-format", "text"],
-                     "bin": "claude",
-                     "install": "npm i -g @anthropic-ai/claude-code"},
-    "trae":         {"name": "TraeCode",    "argv": ["traecli", "exec", "{task}"],
-                     "bin": "traecli",
-                     "install": "TraeCode CLI：https://docs.trae.cn/cli_command-line-parameters"},
-    "opencode":     {"name": "OpenCode",    "argv": ["opencode", "run", "{task}"],
-                     "bin": "opencode",
-                     "install": "npm i -g opencode-ai"},
-    "gemini":       {"name": "Gemini CLI",  "argv": ["gemini", "-p", "{task}"],
-                     "bin": "gemini",
-                     "install": "npm i -g @google/gemini-cli"},
-    "cursor":       {"name": "Cursor CLI",  "argv": ["cursor-agent", "-p", "{task}"],
-                     "bin": "cursor-agent",
-                     "install": "cursor.com/install"},
-    "kimi":         {"name": "Kimi CLI",    "argv": ["kimi", "--prompt", "{task}"],
-                     "bin": "kimi",
-                     "install": "npm i -g @moonshot-ai/kimi-code"},
-    "qwen":         {"name": "Qwen Code",   "argv": ["qwen", "--prompt", "{task}"],
-                     "bin": "qwen",
-                     "install": "npm i -g @qwen-code/qwen-code"},
-    "copilot":      {"name": "Copilot CLI", "argv": ["copilot", "-p", "{task}", "--allow-all-tools"],
-                     "bin": "copilot",
-                     "install": "npm i -g @github/copilot（无头模式自动带 --allow-all-tools 放行工具）"},
-    "workbuddy":    {"name": "WorkBuddy",   "argv": ["workbuddy", "-p", "{task}"],
-                     "bin": "workbuddy",
-                     "install": "见官方教程"},
-    "grok":         {"name": "Grok CLI",    "argv": ["grok", "-p", "{task}"],
-                     "bin": "grok",
-                     "install": "npm i -g @xai-official/grok（或 curl -fsSL https://x.ai/cli/install.sh | bash）"},
-    "omp":          {"name": "Oh My Pi",    "argv": ["omp", "-p", "{task}"],
-                     "bin": "omp",
-                     "install": "bun install -g @oh-my-pi/pi-coding-agent"},
-}
 
 
 def load_conf(name):
@@ -102,20 +68,14 @@ def load_conf(name):
 
 def resolve_binary(cfg):
     """Resolve the configured executable without invoking it (handles Windows .CMD via PATHEXT)."""
-    for candidate in (cfg.get("bin"), cfg["argv"][0]):
-        if not candidate:
-            continue
-        found = shutil.which(candidate)
-        if found:
-            return found
-    return None
+    return shutil.which(cfg["argv"][0])
 
 
 def build_argv(agent_id, cfg, task):
     """Template argv for one agent, with the optional Codex model override applied."""
     argv = [part.replace("{task}", task) for part in cfg["argv"]]
-    if agent_id == "codex":
-        model = load_conf("CONDUCTOR_CODEX_MODEL")
+    if cfg.get("modelEnv"):
+        model = load_conf(cfg["modelEnv"])
         if model:
             argv = argv[:2] + ["-m", model] + argv[2:]  # codex exec -m <model> <task>
     return argv
@@ -126,12 +86,29 @@ def resolved_argv(cfg, argv):
     resolved = resolve_binary(cfg)
     if not resolved:
         return argv
+    shim = Path(resolved)
+    if shim.suffix.lower() in (".cmd", ".bat") and shim.is_file():
+        match = re.search(CONFIG["npmShimPattern"],
+                          shim.read_text(encoding="utf-8", errors="replace"), re.I)
+        if match:
+            entry = shim.parent / match[1]
+            if entry.is_file():
+                if entry.suffix.lower() == ".exe":
+                    return [str(entry), *argv[1:]]
+                node = shutil.which("node.exe")
+                if node:
+                    return [node, str(entry), *argv[1:]]
+        raise OSError(f"无法解析 npm 启动脚本 {shim}，请配置原生可执行文件")
     return [resolved, *argv[1:]]
 
 
 def render_plan(agent_id, cfg, task, cwd, timeout_minutes=DEFAULT_TIMEOUT_MINUTES):
     """Render a dispatch preview without contacting the agent provider."""
-    argv = resolved_argv(cfg, build_argv(agent_id, cfg, task))
+    try:
+        argv = resolved_argv(cfg, build_argv(agent_id, cfg, task))
+    except OSError as error:
+        print(error)
+        return 1
     resolved = resolve_binary(cfg)
     print("Conductor Dry-run · 调度预览（未执行）")
     print(f"  Target agent    : {cfg['name']} ({agent_id})")
@@ -140,6 +117,8 @@ def render_plan(agent_id, cfg, task, cwd, timeout_minutes=DEFAULT_TIMEOUT_MINUTE
     print(f"  Executable      : {resolved or 'NOT FOUND'}")
     print(f"  Arguments       : {argv}")
     print(f"  Shell-equivalent: {shlex.join(argv)}")
+    if cfg.get("stdin"):
+        print(f"  Stdin           : {task!r}")
     print(f"  Task length     : {len(task)} chars")
     print("  Safety          : argv is passed directly; no shell is used")
     if not resolved:
@@ -215,17 +194,22 @@ def doctor():
     print("Conductor 自检：在 PATH 上探测各 agent CLI\n")
     available = 0
     for aid, cfg in AGENTS.items():
-        binary = cfg.get("bin", cfg["argv"][0])
+        binary = cfg["argv"][0]
         path = resolve_binary(cfg)
         if path is None:
             print(f"  ❌ {cfg['name']:<13} ({aid}) 未找到 `{binary}`  →  安装：{cfg['install']}")
+            continue
+        try:
+            command = resolved_argv(cfg, [path])
+        except OSError as error:
+            print(f"  ❌ {error}")
             continue
         available += 1
         ver = ""
         for flag in ("--version", "-v", "version"):
             try:
                 probe = subprocess.run(
-                    [path, flag],
+                    [*command, flag],
                     capture_output=True,
                     encoding="utf-8",
                     errors="replace",
@@ -282,7 +266,7 @@ def _pump(stream, buf):
             pass
 
 
-def run_agent(argv, cwd, timeout=DEFAULT_TIMEOUT_MINUTES * 60):
+def run_agent(argv, cwd, timeout=DEFAULT_TIMEOUT_MINUTES * 60, stdin=subprocess.DEVNULL):
     """Run one agent CLI with bounded output; return (code, out_buf, err_buf, timed_out).
 
     On timeout the whole process tree is terminated, so a hung CLI cannot
@@ -293,7 +277,7 @@ def run_agent(argv, cwd, timeout=DEFAULT_TIMEOUT_MINUTES * 60):
         popen_kwargs["start_new_session"] = True  # own process group → os.killpg works
     proc = subprocess.Popen(
         argv,
-        stdin=subprocess.DEVNULL,  # never let a CLI block on the caller's stdin
+        stdin=stdin,
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -348,7 +332,7 @@ def main():
         else:
             dry_run = True
     if not raw_args:
-        sys.exit("用法: dispatch.py [--dry-run] [--timeout-minutes 30|60|120] <agent> \"<任务>\"  |  doctor\n"
+        sys.exit(f"用法: dispatch.py [--dry-run] [--timeout-minutes {'|'.join(allowed_minutes)}] <agent> \"<任务>\"  |  doctor\n"
                  "agent 可选: " + ", ".join(AGENTS))
     agent_id, task = raw_args[0], " ".join(raw_args[1:])
     agent = AGENTS.get(agent_id)
@@ -359,9 +343,16 @@ def main():
     cwd = load_conf("CONDUCTOR_CWD") or os.getcwd()
     if dry_run:
         sys.exit(render_plan(agent_id, agent, task, cwd, timeout_minutes))
-    argv = resolved_argv(agent, build_argv(agent_id, agent, task))
     try:
-        code, out_buf, err_buf, timed_out = run_agent(argv, cwd, timeout=timeout_minutes * 60)
+        argv = resolved_argv(agent, build_argv(agent_id, agent, task))
+        if agent.get("stdin"):
+            # A seekable input avoids blocking the timeout loop on a full pipe.
+            with tempfile.TemporaryFile() as source:
+                source.write(task.encode("utf-8"))
+                source.seek(0)
+                code, out_buf, err_buf, timed_out = run_agent(argv, cwd, timeout_minutes * 60, source)
+        else:
+            code, out_buf, err_buf, timed_out = run_agent(argv, cwd, timeout=timeout_minutes * 60)
     except FileNotFoundError:
         sys.exit(f"{agent['name']} 未安装（或不在 PATH）。安装：{agent['install']}（可先运行 dispatch.py doctor）")
     except OSError as error:
