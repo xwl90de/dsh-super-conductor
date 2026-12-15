@@ -597,6 +597,19 @@ window.__ModuleLoader__.load({
         'time.minutesAgo': '{n} 分钟前',
         'time.hoursAgo': '{n} 小时前',
         'footer.note': '同源只读轮询 · 数据留在本机 · 输出默认保留尾部',
+        'update.available': '发现新版本 v{version}',
+        'update.current': '当前 v{version}',
+        'update.now': '更新',
+        'update.later': '稍后',
+        'update.skip': '跳过此版本',
+        'update.title': '更新到 v{version}',
+        'update.summary': '当前版本 v{current}，最新版本 v{latest}（来源：{source}）。',
+        'update.notes': '更新说明',
+        'update.commandHint': '在终端执行以下命令更新，然后重启 DSH：',
+        'update.restart': '更新完成后请重启 DSH 使新版本生效。',
+        'update.release': '打开 GitHub Releases',
+        'update.copy': '复制命令',
+        'update.copied': '已复制',
       },
       en: {
         ...GROUP_EN,
@@ -737,6 +750,19 @@ window.__ModuleLoader__.load({
         'time.minutesAgo': '{n}m ago',
         'time.hoursAgo': '{n}h ago',
         'footer.note': 'Same-origin polling · data stays on this machine · tails only',
+        'update.available': 'New version v{version} available',
+        'update.current': 'Current v{version}',
+        'update.now': 'Update',
+        'update.later': 'Later',
+        'update.skip': 'Skip this version',
+        'update.title': 'Update to v{version}',
+        'update.summary': 'Current v{current}, latest v{latest} (source: {source}).',
+        'update.notes': 'Release notes',
+        'update.commandHint': 'Run this command in a terminal, then restart DSH:',
+        'update.restart': 'Restart DSH after updating to apply the new version.',
+        'update.release': 'Open GitHub Releases',
+        'update.copy': 'Copy command',
+        'update.copied': 'Copied',
       },
     }
 
@@ -1026,6 +1052,19 @@ button[aria-current="page"]:has([data-dshc-current-launcher]) {background-color:
 .dshc-dock-head span,.dshc-dock-head button {color:var(--group-muted);font-size:12px}
 .dshc-dock-head button,.dshc-folded button {display:grid;place-items:center;min-height:32px;padding:5px}
 .dshc-dock-head img {object-fit:contain}
+.dshc-update {flex:none;display:flex;flex-direction:column;gap:6px;margin:0 2px 10px;padding:9px 10px;border:1px solid color-mix(in srgb,var(--dsw-alias-label-info,#335ed9) 28%,var(--group-line));border-radius:10px;background:color-mix(in srgb,#6394ff 10%,var(--group-sheet));font-size:12px}
+.dshc-update-copy {display:flex;flex-direction:column;gap:1px;min-width:0}
+.dshc-update-copy strong {font-weight:650;color:var(--group-ink);overflow-wrap:anywhere}
+.dshc-update-copy small {color:var(--group-muted);font-size:11px}
+.dshc-update-actions {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.dshc-update .dshc-btn {padding:3px 9px;font-size:12px;border-radius:7px}
+.dshc-update .dshc-text-btn {color:var(--group-muted);font-size:11px;padding:3px 4px}
+.dshc-update-dialog {display:flex;flex-direction:column;gap:10px;max-width:min(560px,80vw);font-size:13px}
+.dshc-update-dialog p {margin:0;line-height:1.55}
+.dshc-update-notes-wrap h3 {margin:0 0 6px;font-size:12px;color:var(--group-muted);font-weight:550}
+.dshc-update-notes {margin:0;max-height:200px;overflow:auto;white-space:pre-wrap;word-break:break-word;padding:9px 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.03));font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.5}
+.dshc-update-command {display:block;padding:8px 10px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.04));border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.06));font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;overflow-wrap:anywhere;user-select:all}
+.dshc-update-foot {color:var(--dsw-alias-label-secondary,#5c6169);font-size:12px}
 .dshc-conductor-dock.dshc-folded {padding:calc(var(--dsh-frame-top-clearance,0px) + 12px) 4px}
 .dshc-dock-subhead {display:flex;align-items:center;justify-content:space-between;padding:1px 6px 4px;gap:4px;min-height:30px;font-size:12px}
 .dshc-dock-subhead h3 {margin:0 0 0 3px;color:var(--group-muted);font-size:12px;font-weight:550}
@@ -1576,6 +1615,86 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       const body = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(translateDeliveryMessage(body.message) ?? `HTTP ${response.status}`)
       return body
+    }
+
+    /* --------------------------- update notice --------------------------- */
+
+    const UPDATE_SKIP_KEY = 'dshc.update.skip'
+    const UPDATE_LATER_KEY = 'dshc.update.later'
+    const UPDATE_COMMAND = 'dsh plugin --profile desktop add github:xwl90de/dsh-super-conductor'
+    const UPDATE_RELEASES = 'https://github.com/xwl90de/dsh-super-conductor/releases'
+    let updateCheckCache = null
+    let updateCheckPending = null
+
+    function readStorage(area, key) {
+      try { return typeof window !== 'undefined' ? (window[area]?.getItem(key) ?? '') : '' } catch { return '' }
+    }
+
+    function writeStorage(area, key, value) {
+      try { if (typeof window !== 'undefined') window[area]?.setItem(key, value) } catch { /* private mode */ }
+    }
+
+    function loadUpdateCheck(force = false) {
+      if (!force && updateCheckCache) return Promise.resolve(updateCheckCache)
+      if (!force && updateCheckPending) return updateCheckPending
+      const request = api('/update-check' + (force ? '?refresh=1' : ''))
+        .then(body => { if (body?.ok) updateCheckCache = body; return body })
+        .catch(() => null)
+        .finally(() => { if (updateCheckPending === request) updateCheckPending = null })
+      updateCheckPending = request
+      return request
+    }
+
+    function UpdateBanner() {
+      const [info, setInfo] = React.useState(null)
+      const [dismissed, setDismissed] = React.useState(false)
+      const [open, setOpen] = React.useState(false)
+      const [copied, setCopied] = React.useState(false)
+      React.useEffect(() => {
+        let alive = true
+        loadUpdateCheck().then(body => {
+          if (!alive || !body?.ok || !body.hasUpdate) return
+          if (readStorage('localStorage', UPDATE_SKIP_KEY) === body.latest) return
+          if (readStorage('sessionStorage', UPDATE_LATER_KEY) === body.latest) return
+          setInfo(body)
+        })
+        return () => { alive = false }
+      }, [])
+      if (!info || dismissed) return null
+      const command = info.command || UPDATE_COMMAND
+      const releaseUrl = /^https?:\/\//i.test(info.url || '') ? info.url : UPDATE_RELEASES
+      const later = () => { writeStorage('sessionStorage', UPDATE_LATER_KEY, info.latest); setDismissed(true) }
+      const skip = () => { writeStorage('localStorage', UPDATE_SKIP_KEY, info.latest); setDismissed(true) }
+      const copy = async () => {
+        try {
+          await navigator.clipboard.writeText(command)
+          setCopied(true)
+        } catch { setCopied(false) }
+      }
+      const source = info.source === 'github' ? 'GitHub Releases' : 'npm'
+      return h(React.Fragment, null,
+        h('div', { className: 'dshc-update', role: 'status', 'data-update-version': info.latest },
+          h('div', { className: 'dshc-update-copy' },
+            h('strong', null, t('update.available', { version: info.latest })),
+            h('small', null, t('update.current', { version: info.current }))),
+          h('div', { className: 'dshc-update-actions' },
+            h('button', { type: 'button', className: 'dshc-btn dshc-btn-primary', onClick: () => setOpen(true) }, t('update.now')),
+            h('button', { type: 'button', className: 'dshc-btn', onClick: later }, t('update.later')),
+            h('button', { type: 'button', className: 'dshc-text-btn', onClick: skip }, t('update.skip')))),
+        open && h(Dialog, { title: t('update.title', { version: info.latest }), close: () => setOpen(false) },
+          h('div', { className: 'dshc-update-dialog' },
+            h('p', null, t('update.summary', { current: info.current, latest: info.latest, source })),
+            info.notes && h('div', { className: 'dshc-update-notes-wrap' },
+              h('h3', null, t('update.notes')),
+              h('pre', { className: 'dshc-update-notes' }, info.notes)),
+            h('p', null, t('update.commandHint')),
+            h('code', { className: 'dshc-update-command' }, command),
+            h('p', { className: 'dshc-update-foot' }, t('update.restart')),
+            h('div', { className: 'dshc-update-actions' },
+              h('button', { type: 'button', className: 'dshc-btn dshc-btn-primary',
+                onClick: () => { if (typeof window !== 'undefined') window.open(releaseUrl, '_blank', 'noopener,noreferrer') } }, t('update.release')),
+              h('button', { type: 'button', className: 'dshc-btn', onClick: copy }, copied ? t('update.copied') : t('update.copy')),
+              h('button', { type: 'button', className: 'dshc-btn', onClick: () => setOpen(false) }, t('btn.close'))))))
     }
 
     /* ------------------------------ widgets ------------------------------ */
@@ -3101,6 +3220,7 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
             title: t('新建群聊或 Bot'), disabled: !data, onClick: () => setDialog({ kind: 'new' }) }, h(DockIcon, { name: 'plus', size: 20 })),
           h('button', { type: 'button', className: 'dshc-text-btn', 'aria-label': t('收起指挥官'),
             title: t('收起指挥官'), onClick: close }, h(DockIcon, { name: 'fold' }))),
+        h(UpdateBanner),
         h('div', { ref: tabs, className: 'dshc-dock-tabs', role: 'tablist', 'aria-label': t('指挥官视图'), onKeyDown: onTabKey },
           ...DOCK_TABS.map(([id, label]) => h('button', { key: id, id: tabId(id), type: 'button', role: 'tab',
             'aria-controls': panelId(id), 'aria-selected': tab === id, tabIndex: tab === id ? 0 : -1, onClick: () => changeTab(id) }, t(label)))),

@@ -257,6 +257,158 @@ async function probeAgentAvailability(agent, subprocess, platform = process.plat
   return result
 }
 
+/* ------------------------------------------------------------------ */
+/* Update check (startup banner)                                       */
+/* ------------------------------------------------------------------ */
+
+const UPDATE_REPO = 'xwl90de/dsh-super-conductor'
+const UPDATE_NPM_PACKAGE = 'dsh-super-conductor'
+const UPDATE_CACHE_MS = 10 * 60_000
+const UPDATE_FAILURE_CACHE_MS = 60_000
+const UPDATE_TIMEOUT_MS = 6_000
+const UPDATE_NOTES_CHARS = 4_000
+const UPDATE_COMMAND = `dsh plugin --profile desktop add github:${UPDATE_REPO}`
+
+/** Parse `v1.2.3`, `1.2.3-beta.1` into comparable parts; null when not semver. */
+function parseVersion(value) {
+  if (typeof value !== 'string') return null
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value.trim())
+  if (!match) return null
+  return {
+    numbers: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] ? match[4].split('.') : [],
+  }
+}
+
+/** Semver comparison: 1 when a > b, -1 when a < b, 0 when equal, null when unparsable. */
+export function compareVersions(a, b) {
+  const left = parseVersion(a)
+  const right = parseVersion(b)
+  if (!left || !right) return null
+  for (let index = 0; index < 3; index += 1) {
+    if (left.numbers[index] !== right.numbers[index]) return left.numbers[index] > right.numbers[index] ? 1 : -1
+  }
+  if (left.prerelease.length === 0 && right.prerelease.length === 0) return 0
+  // A release outranks any prerelease of the same core version.
+  if (left.prerelease.length === 0) return 1
+  if (right.prerelease.length === 0) return -1
+  const length = Math.max(left.prerelease.length, right.prerelease.length)
+  for (let index = 0; index < length; index += 1) {
+    const x = left.prerelease[index]
+    const y = right.prerelease[index]
+    if (x === undefined) return -1
+    if (y === undefined) return 1
+    if (x === y) continue
+    const xNumeric = /^\d+$/.test(x)
+    const yNumeric = /^\d+$/.test(y)
+    if (xNumeric && yNumeric) return Number(x) > Number(y) ? 1 : -1
+    if (xNumeric) return -1
+    if (yNumeric) return 1
+    return x > y ? 1 : -1
+  }
+  return 0
+}
+
+/**
+ * Query npm first, then GitHub Releases, with a short in-memory cache so the
+ * panel can poll freely. Network failures degrade to `{ ok: false }` instead
+ * of breaking the UI, and never throw out of `check()`.
+ */
+export function createUpdateChecker({
+  version,
+  fetchImpl = globalThis.fetch,
+  now = () => Date.now(),
+  cacheMs = UPDATE_CACHE_MS,
+  failureCacheMs = UPDATE_FAILURE_CACHE_MS,
+  timeoutMs = UPDATE_TIMEOUT_MS,
+  npmUrl = `https://registry.npmjs.org/${UPDATE_NPM_PACKAGE}/latest`,
+  githubUrl = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`,
+  releaseUrl = `https://github.com/${UPDATE_REPO}/releases`,
+} = {}) {
+  let cache = null
+  let inflight = null
+
+  async function requestJson(url, accept) {
+    if (typeof fetchImpl !== 'function') throw Error('fetch unavailable')
+    const response = await fetchImpl(url, {
+      headers: { accept, 'user-agent': `dsh-super-conductor/${version}` },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!response.ok) throw Error(`HTTP ${response.status}`)
+    return await response.json()
+  }
+
+  async function fromNpm() {
+    const data = await requestJson(npmUrl, 'application/json')
+    const latest = typeof data?.version === 'string' ? data.version.trim() : ''
+    if (parseVersion(latest) === null) throw Error('npm: invalid version')
+    return { source: 'npm', latest, url: releaseUrl, publishedAt: null, notes: '' }
+  }
+
+  async function fromGithub() {
+    const data = await requestJson(githubUrl, 'application/vnd.github+json')
+    if (data?.draft || data?.prerelease) throw Error('github: no stable release')
+    const latest = typeof data?.tag_name === 'string' ? data.tag_name.trim() : ''
+    if (parseVersion(latest) === null) throw Error('github: invalid tag')
+    return {
+      source: 'github',
+      latest,
+      url: typeof data?.html_url === 'string' && data.html_url !== '' ? data.html_url : releaseUrl,
+      publishedAt: typeof data?.published_at === 'string' ? data.published_at : null,
+      notes: typeof data?.body === 'string' ? data.body.slice(0, UPDATE_NOTES_CHARS) : '',
+    }
+  }
+
+  async function check({ refresh = false } = {}) {
+    if (!refresh && cache && cache.expiresAt > now()) return cache.result
+    if (inflight) return inflight
+    const run = (async () => {
+      let info = null
+      let failure = ''
+      for (const source of [fromNpm, fromGithub]) {
+        try {
+          info = await source()
+          break
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error)
+        }
+      }
+      if (!info) {
+        const result = {
+          ok: false, current: version, error: failure || 'update check failed',
+          checkedAt: new Date(now()).toISOString(),
+        }
+        cache = { expiresAt: now() + failureCacheMs, result }
+        return result
+      }
+      const comparison = compareVersions(info.latest, version)
+      const result = {
+        ok: true,
+        current: version,
+        latest: info.latest,
+        hasUpdate: comparison !== null && comparison > 0,
+        source: info.source,
+        url: info.url,
+        publishedAt: info.publishedAt,
+        notes: info.notes,
+        command: UPDATE_COMMAND,
+        checkedAt: new Date(now()).toISOString(),
+      }
+      cache = { expiresAt: now() + cacheMs, result }
+      return result
+    })()
+    inflight = run
+    try {
+      return await run
+    } finally {
+      if (inflight === run) inflight = null
+    }
+  }
+
+  return { check }
+}
+
 /** Rebuild a bounded stderr transcript as head + optional elision marker + tail. */
 function formatStderr(head, tail, total) {
   if (total === 0 || head === '') return ''
@@ -341,7 +493,7 @@ async function readJsonBody(req) {
  *   POST /conductor/cancel {id}      -> request process-tree termination
  *   POST /conductor/settings {historyLimit} -> persist retention
  */
-export function createConductorHandler({ connection, store, version = PACKAGE_VERSION, agents = [], assetDirectory = new URL('./assets/', import.meta.url), persistSettings = writeSettings, getSubprocess = () => null, probeAgents = AGENTS, platform = process.platform, groups = null, lead = null, bots = null, catalog = null, native = null } = {}) {
+export function createConductorHandler({ connection, store, version = PACKAGE_VERSION, agents = [], assetDirectory = new URL('./assets/', import.meta.url), persistSettings = writeSettings, getSubprocess = () => null, probeAgents = AGENTS, platform = process.platform, groups = null, lead = null, bots = null, catalog = null, native = null, updateChecker = createUpdateChecker({ version }) } = {}) {
   return async function conductorHandler(req, res, peer) {
     // Require the host's source and credential checks on every path, including assets.
     let admission
@@ -431,6 +583,16 @@ export function createConductorHandler({ connection, store, version = PACKAGE_VE
       }
       if (req.method === 'GET' && route === '/state') {
         sendJson(res, 200, { ...store.snapshot(), version, agents })
+        return
+      }
+      if (req.method === 'GET' && route === '/update-check') {
+        let result
+        try {
+          result = await updateChecker.check({ refresh: url.searchParams.get('refresh') === '1' })
+        } catch (error) {
+          result = { ok: false, current: version, error: error instanceof Error ? error.message : String(error), checkedAt: new Date().toISOString() }
+        }
+        sendJson(res, 200, result)
         return
       }
       if (req.method === 'GET' && route === '/run') {
