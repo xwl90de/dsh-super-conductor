@@ -11,7 +11,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const testHome = mkdtempSync(join(tmpdir(), 'conductor-route-'))
 process.env.DSH_HOME = testHome
 after(() => rmSync(testHome, { recursive: true, force: true }))
-const { apply, createConductorHandler } = await import(pathToFileURL(join(ROOT, 'index.js')).href)
+const { apply, createConductorHandler, resolveWindowsShimNative } = await import(pathToFileURL(join(ROOT, 'index.js')).href)
 const { createRunStore } = await import(pathToFileURL(join(ROOT, 'conductor-store.js')).href)
 const { createGroupStore } = await import(pathToFileURL(join(ROOT, 'conductor-groups.js')).href)
 
@@ -137,7 +137,7 @@ test('hosts without connection.authentication (DSH 0.2.2-rc.5) still mount the p
   assert.equal(res.statusCode, 200)
   const json = JSON.parse(res.body)
   assert.ok(Array.isArray(json.active))
-  assert.equal(json.version, '0.8.1')
+  assert.equal(json.version, '0.8.2')
 })
 
 test('host admission fails closed and never exposes verifier errors', async () => {
@@ -492,8 +492,35 @@ test('availability resolves binaries without executing them or asserting authent
   assert.equal((await hit(handler, { url: '/conductor/availability', headers: { host: HOST, origin: 'https://evil.example' } })).status, 403)
 })
 
-test('availability reports unknown when the host resolver is absent or inconclusive', async () => {
-  const probeAgents = [{ id: 'codex', name: 'Codex', argv: ['codex'], install: 'install codex' }]
+test('Windows npm codex .cmd shim resolves to the native executable behind it', async () => {
+  const prefix = mkdtempSync(join(tmpdir(), 'conductor-shim-'))
+  try {
+    const shim = join(prefix, 'codex.cmd')
+    writeFileSync(shim, '@echo off\r\n')
+    const native = join(prefix, 'node_modules', '@openai', 'codex', 'node_modules', '@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe')
+    mkdirSync(dirname(native), { recursive: true })
+    writeFileSync(native, '')
+    assert.equal(resolveWindowsShimNative(shim), native)
+    assert.equal(resolveWindowsShimNative(join(prefix, 'other.cmd')), null)
+    const subprocess = {
+      async resolveExecutable(cmd) {
+        return cmd === 'codex' ? shim : join(prefix, 'other.cmd')
+      },
+    }
+    const probeAgents = [
+      { id: 'codex', name: 'Codex', argv: ['codex'], install: 'install codex' },
+      { id: 'other', name: 'Other', argv: ['other'], install: 'install other' },
+    ]
+    const handler = createConductorHandler({ connection, store: createRunStore(), probeAgents, getSubprocess: () => subprocess, platform: 'win32' })
+    const response = await hit(handler, { url: '/conductor/availability', headers: { host: HOST } })
+    assert.deepEqual(response.json.agents.map((a) => a.status), ['available', 'unsupported'])
+    assert.ok(!JSON.stringify(response.json).includes('codex-win32'), 'native executable paths are not exposed')
+  } finally {
+    rmSync(prefix, { recursive: true, force: true })
+  }
+})
+
+test('availability reports unknown when the host resolver is absent or inconclusive', async () => {  const probeAgents = [{ id: 'codex', name: 'Codex', argv: ['codex'], install: 'install codex' }]
   for (const getSubprocess of [() => null, () => ({ resolveExecutable: async () => '' }), () => { throw new Error('host down') }]) {
     const handler = createConductorHandler({ connection, store: createRunStore(), probeAgents, getSubprocess })
     const result = await hit(handler, { url: '/conductor/availability', headers: { host: HOST } })

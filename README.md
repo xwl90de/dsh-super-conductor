@@ -13,11 +13,12 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 ## What's new
 
+- **v0.8.2** — Compatibility fixes: Commander now loads on DSH 0.2.2-rc.5 and other hosts that do not provide the `connection.authentication` service, and on Windows it detects and launches the native `codex.exe` behind npm's `codex.cmd` shim so Codex availability checks and dispatch work.
 - **v0.8.1** — Update reminder: on startup, Commander checks npm and GitHub Releases for a newer version and shows a banner in the Commander sidebar. Choose **Update** to view release notes and the upgrade command, **Later** to dismiss it for this session, or **Skip this version** to ignore that release.
 
 ## Install in DSH
 
-**Upgrade to 0.8.1 or later** for DSH access checks on all Commander HTTP routes and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
+**Upgrade to 0.8.2 or later** for DSH 0.2.2-rc.5 compatibility, Windows Codex detection, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
 
 1. In DSH, open **插件** (Plugins) → **已安装** (Installed) → **添加插件** (Add plugin).
 2. Enter `https://github.com/xwl90de/dsh-super-conductor` as the source and install it.

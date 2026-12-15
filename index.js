@@ -16,10 +16,10 @@
  * The same agent registry powers skills/conductor/scripts/dispatch.py — keep
  * the two in sync when adding CLIs.
  */
-import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { createRunStore, normalizeHistoryLimit } from './conductor-store.js'
 import { createGroupStore } from './conductor-groups.js'
 import { createLeadDelivery } from './conductor-lead.js'
@@ -211,11 +211,52 @@ function buildArgv(agent, task, env = process.env) {
 }
 
 /**
+ * Windows npm global installs expose CLIs as `.cmd` shims, which the host
+ * subprocess service cannot launch without a shell. Some packages (notably
+ * `@openai/codex`) also ship a native `.exe` in a platform package beside the
+ * shim; return that executable so detection and dispatch can use it directly.
+ */
+export function resolveWindowsShimNative(shimPath) {
+  if (typeof shimPath !== 'string' || !/\.(cmd|bat)$/i.test(shimPath)) return null
+  const directory = dirname(shimPath)
+  const name = basename(shimPath).replace(/\.(cmd|bat)$/i, '')
+  const isFile = (candidate) => {
+    try { return statSync(candidate).isFile() } catch { return false }
+  }
+  const sibling = join(directory, `${name}.exe`)
+  if (isFile(sibling)) return sibling
+  if (name.toLowerCase() !== 'codex') return null
+  // npm global layout: <prefix>/node_modules/@openai/codex/node_modules/@openai/codex-win32-*/
+  // or hoisted: <prefix>/node_modules/@openai/codex-win32-*/vendor/<triple>/bin/codex.exe
+  const scopes = [
+    join(directory, 'node_modules', '@openai', 'codex', 'node_modules', '@openai'),
+    join(directory, 'node_modules', '@openai'),
+  ]
+  for (const scope of scopes) {
+    let packages
+    try { packages = readdirSync(scope, { withFileTypes: true }) } catch { continue }
+    for (const entry of packages) {
+      if (!entry.isDirectory() || !/^codex-win32-/i.test(entry.name)) continue
+      const vendor = join(scope, entry.name, 'vendor')
+      let triples
+      try { triples = readdirSync(vendor, { withFileTypes: true }) } catch { continue }
+      for (const triple of triples) {
+        if (!triple.isDirectory()) continue
+        const candidate = join(vendor, triple.name, 'bin', 'codex.exe')
+        if (isFile(candidate)) return candidate
+      }
+    }
+  }
+  return null
+}
+
+/**
  * Resolve argv[0] through the host subprocess service before spawning. Node's
  * spawn does not apply Windows PATHEXT, so npm-installed .CMD shims would
  * otherwise look "not installed" even though they are on PATH. The host
  * subprocess service never shell-interprets argv, so .CMD/.BAT shims cannot be
- * launched at all — report that instead of a confusing spawn failure.
+ * launched at all — use the native binary behind them when one exists, and
+ * report that instead of a confusing spawn failure otherwise.
  */
 async function resolveArgv0(subprocess, agent, argv, platform = process.platform) {
   if (typeof subprocess.resolveExecutable !== 'function') return argv
@@ -227,6 +268,8 @@ async function resolveArgv0(subprocess, agent, argv, platform = process.platform
   }
   if (typeof executable !== 'string' || executable === '') return argv
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(executable)) {
+    const native = resolveWindowsShimNative(executable)
+    if (native) return [native, ...argv.slice(1)]
     throw new Error(`${agent.name} 只提供了 Windows npm shim（${executable}），宿主 subprocess 不能直接启动 .cmd/.bat；请改用 conductor skill 的 dispatch.py（已支持 PATHEXT），或安装该 CLI 的原生可执行版本。`)
   }
   return [executable, ...argv.slice(1)]
@@ -249,7 +292,9 @@ async function probeAgentAvailability(agent, subprocess, platform = process.plat
     const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), 3000) })
     const executable = await Promise.race([resolution, timeout])
     if (typeof executable !== 'string' || executable.trim() === '') return result
-    result.status = platform === 'win32' && /\.(cmd|bat)$/i.test(executable) ? 'unsupported' : 'available'
+    result.status = platform === 'win32' && /\.(cmd|bat)$/i.test(executable)
+      ? (resolveWindowsShimNative(executable) ? 'available' : 'unsupported')
+      : 'available'
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (/ENOENT|not found|cannot find|not installed|未找到|不存在|未安装/i.test(message)) result.status = 'missing'

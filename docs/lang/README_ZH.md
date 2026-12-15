@@ -13,11 +13,12 @@
 
 ## 更新内容
 
+- **v0.8.2** — 兼容性修复：在 DSH 0.2.2-rc.5 等未提供 `connection.authentication` 服务的旧宿主上也能正常注册并加载指挥官；Windows 下自动识别并启动 npm `codex.cmd` shim 背后的原生 `codex.exe`，Codex 检测与派活均可正常使用。
 - **v0.8.1** — 新增更新提醒功能：启动时比对 npm 与 GitHub Releases 的最新版本，在指挥官侧栏顶部提示新版本。可选择「更新」查看更新说明与升级命令、「稍后」本次会话不再提示，或「跳过此版本」忽略该版本。
 
 ## 在 DSH 中安装
 
-**请升级到 0.8.1 或更高版本**，以便由 DSH 校验指挥官所有 HTTP 路由的访问权限，并使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
+**请升级到 0.8.2 或更高版本**，以兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
 
 1. 在 DSH 左栏打开「插件」，进入「已安装」，点击「添加插件」。
 2. 输入 `https://github.com/xwl90de/dsh-super-conductor`，点「安装」。
