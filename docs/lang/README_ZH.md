@@ -11,9 +11,13 @@
 
 左边是 DSH 工作区和会话列表，中间是指挥官，右边直接聊天。图片、文件和会话引用、Skill 都可以通过 DSH 原生发送栏使用。配图使用演示工作区。
 
+## 更新内容
+
+- **v0.8.1** — 新增更新提醒功能：启动时比对 npm 与 GitHub Releases 的最新版本，在指挥官侧栏顶部提示新版本。可选择「更新」查看更新说明与升级命令、「稍后」本次会话不再提示，或「跳过此版本」忽略该版本。
+
 ## 在 DSH 中安装
 
-**请升级到 0.8.0 或更高版本**，以便由 DSH 校验指挥官所有 HTTP 路由的访问权限。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
+**请升级到 0.8.1 或更高版本**，以便由 DSH 校验指挥官所有 HTTP 路由的访问权限，并使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
 
 1. 在 DSH 左栏打开「插件」，进入「已安装」，点击「添加插件」。
 2. 输入 `https://github.com/xwl90de/dsh-super-conductor`，点「安装」。

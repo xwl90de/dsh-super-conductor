@@ -11,9 +11,13 @@
 
 Commander sits between DSH's session list and the native conversation. Use the native composer to send attachments, reference files or sessions, and use Skills. The screenshots show a demo workspace in Chinese.
 
+## What's new
+
+- **v0.8.1** — Update reminder: on startup, Commander checks npm and GitHub Releases for a newer version and shows a banner in the Commander sidebar. Choose **Update** to view release notes and the upgrade command, **Later** to dismiss it for this session, or **Skip this version** to ignore that release.
+
 ## Install in DSH
 
-**Upgrade to 0.8.0 or later** for DSH access checks on all Commander HTTP routes. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
+**Upgrade to 0.8.1 or later** for DSH access checks on all Commander HTTP routes and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
 
 1. In DSH, open **插件** (Plugins) → **已安装** (Installed) → **添加插件** (Add plugin).
 2. Enter `https://github.com/xwl90de/dsh-super-conductor` as the source and install it.
