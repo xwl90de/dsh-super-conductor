@@ -75,14 +75,21 @@ test('the registered prefix requires DSH admission before reading data, assets o
     tools: { register() {} },
     get: () => undefined,
     inject(deps, callback) {
-      // Cordis resolves the nested authentication service in the caller's scope.
-      for (const service of ['webServer', 'connection', 'connection.authentication']) {
-        assert.ok(deps.includes(service), service)
-      }
+      assert.deepEqual(deps, ['webServer', 'connection'])
+      // DSH 0.2.3+ provides connection.authentication; the route mounts only
+      // after the nested fiber declares it in the caller's scope.
       callback({
         connection: denied,
+        get: (name) => (name === 'connection.authentication' ? {} : undefined),
         effect(effect) { effect() },
-        webServer: { register(value) { route = value; return () => {} } },
+        inject(nested, nestedCallback) {
+          assert.deepEqual(nested, ['webServer', 'connection', 'connection.authentication'])
+          nestedCallback({
+            connection: denied,
+            effect(effect) { effect() },
+            webServer: { register(value) { route = value; return () => {} } },
+          })
+        },
       })
     },
   })
@@ -100,6 +107,37 @@ test('the registered prefix requires DSH admission before reading data, assets o
     assert.equal(res.headers['cache-control'], 'no-store')
     assert.equal(read, false)
   }
+})
+
+test('hosts without connection.authentication (DSH 0.2.2-rc.5) still mount the prefix route', async () => {
+  let route
+  let nestedInjected = false
+  apply({
+    tools: { register() {} },
+    get: () => undefined,
+    inject(deps, callback) {
+      assert.deepEqual(deps, ['webServer', 'connection'])
+      callback({
+        connection,
+        get: () => undefined,
+        effect(effect) { effect() },
+        inject() { nestedInjected = true },
+        webServer: { register(value) { route = value; return () => {} } },
+      })
+    },
+  })
+  assert.equal(nestedInjected, false)
+  assert.equal(route.auth, 'required')
+  assert.equal(route.path, '/conductor')
+  // Older hosts call route handlers with only (req, res); admission still
+  // comes from connection.admit's owner Peer.
+  const req = makeReq({ url: '/conductor/state', headers: { host: HOST } })
+  const res = makeRes()
+  await route.handler(req, res)
+  assert.equal(res.statusCode, 200)
+  const json = JSON.parse(res.body)
+  assert.ok(Array.isArray(json.active))
+  assert.equal(json.version, '0.8.1')
 })
 
 test('host admission fails closed and never exposes verifier errors', async () => {

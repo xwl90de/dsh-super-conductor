@@ -8,8 +8,10 @@
  *      CLI dispatch controls, served over the authenticated
  *      `/conductor` prefix route.
  *
- * The route is registered lazily through `ctx.inject(['webServer', 'connection', 'connection.authentication'], ...)` so
- * headless CLI profiles without a web server still load the tool normally.
+ * The route is registered lazily through `ctx.inject(['webServer', 'connection'], ...)` so
+ * headless CLI profiles without a web server still load the tool normally. DSH 0.2.3+
+ * additionally requires the `connection.authentication` service, which older hosts
+ * (such as 0.2.2-rc.5) do not provide.
  *
  * The same agent registry powers skills/conductor/scripts/dispatch.py — keep
  * the two in sync when adding CLIs.
@@ -509,12 +511,16 @@ export function createConductorHandler({ connection, store, version = PACKAGE_VE
       sendJson(res, status, { ok: false, message: 'DSH admission denied' })
       return
     }
-    if (admission.peer.signal?.aborted || peer?.signal?.aborted) {
+    // DSH 0.2.3+ passes the admitted Peer as the third argument; older hosts
+    // (such as 0.2.2-rc.5) invoke handlers with only (req, res), so fall back
+    // to the Peer returned by connection.admit.
+    const admittedPeer = peer ?? admission.peer
+    if (admission.peer.signal?.aborted || admittedPeer?.signal?.aborted) {
       sendJson(res, 401, { ok: false, message: 'DSH session expired' })
       return
     }
     try {
-      if (admission.peer.principal?.kind !== 'owner' || peer?.principal?.kind !== 'owner') {
+      if (admission.peer.principal?.kind !== 'owner' || admittedPeer?.principal?.kind !== 'owner') {
         sendJson(res, 403, { ok: false, message: '仅工作区所有者可以访问指挥官。' })
         return
       }
@@ -1103,8 +1109,7 @@ export function apply(ctx) {
   // Panel data route is optional: a CLI-only profile has no web server, and the
   // bundle must still load so conductor_dispatch keeps working there.
   if (typeof ctx.inject === 'function') {
-    // Cordis resolves this.authentication inside connection.admit in the caller's scope.
-    ctx.inject(['webServer', 'connection', 'connection.authentication'], (webCtx) => {
+    const mount = (webCtx) => {
       webCtx.effect(() => {
         const handler = createConductorHandler({
           connection: webCtx.connection,
@@ -1123,6 +1128,17 @@ export function apply(ctx) {
           (request, next) => native.askGroupQuestion(request, next), { global: true, prepend: true })
         return () => { stopQuestions?.(); unregister() }
       }, 'dsh-super-conductor: /conductor routes')
+    }
+    ctx.inject(['webServer', 'connection'], (webCtx) => {
+      // DSH 0.2.3+ splits browser authentication into its own Cordis service and
+      // resolves it from the caller's scope inside connection.admit. Requiring it
+      // unconditionally would leave the route unregistered on hosts without it.
+      const hasAuthentication = typeof webCtx.get === 'function' && webCtx.get('connection.authentication') != null
+      if (hasAuthentication) {
+        webCtx.inject(['webServer', 'connection', 'connection.authentication'], mount)
+      } else {
+        mount(webCtx)
+      }
     })
   }
 }
