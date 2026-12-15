@@ -334,8 +334,8 @@ for (const [label, loader] of LOADERS) {
       state.subprocess = fakeSubprocess(chunkify('done'))
       await tool.execute({ agent: 'codex', task: 'do the thing' }, EXEC)
       assert.deepEqual(
-        state.subprocess.spec.argv.slice(0, 5),
-        ['codex', 'exec', '-m', 'gpt-5-codex', '-'],
+        state.subprocess.spec.argv.slice(0, 6),
+        ['codex', 'exec', '-m', 'gpt-5-codex', '--skip-git-repo-check', '-'],
       )
     } finally {
       if (previous === undefined) delete process.env.CONDUCTOR_CODEX_MODEL
@@ -371,7 +371,7 @@ test('Codex resumes the exact thread, sends long prompts via stdin and separates
   const result = await tool.execute({ agent: 'codex', task }, EXEC, {
     connection: { model: 'test' }, sessionId: 'abc-123', onSession(id) { saved = id }, progress: text => status.push(text),
   })
-  assert.deepEqual(state.subprocess.spec.argv, ['codex', 'exec', 'resume', '-m', 'test', '--json', 'abc-123', '-'])
+  assert.deepEqual(state.subprocess.spec.argv, ['codex', 'exec', 'resume', '-m', 'test', '--skip-git-repo-check', '--json', 'abc-123', '-'])
   assert.deepEqual(state.subprocess.spec.stdio.stdin, { data: task })
   assert.equal(saved, 'abc-123')
   assert.deepEqual(status, ['思考中', '调用工具 · 命令行', '文件变更 · demo.js'])

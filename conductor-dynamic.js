@@ -545,6 +545,7 @@ return {
       "argv": [
         "codex",
         "exec",
+        "--skip-git-repo-check",
         "-"
       ],
       "install": "npm i -g @openai/codex（或软链已有 codex-cli：ln -s ~/.codex/plugins/.plugin-appserver/codex ~/.local/bin/codex）",

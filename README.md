@@ -13,6 +13,7 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 ## What's new
 
+- **v0.8.5** — Codex dispatch works in any directory: the task template now passes `--skip-git-repo-check`, so non-git or untrusted working directories no longer fail with an exit-code 1 error, including model overrides and resumed Bot sessions.
 - **v0.8.4** — Check for updates and install a verified GitHub release from Commander. DSH determines whether you need to reload the interface or restart.
 - **v0.8.3** — Codex and Claude Code Bots resume separate sessions in each chat, accept tasks over stdin and show live progress. Windows can now launch more npm-installed CLIs. All 12 CLI definitions share one configuration.
 - **v0.8.2** — Compatibility fixes: Commander now loads on DSH 0.2.2-rc.5 and other hosts that do not provide the `connection.authentication` service, and on Windows it detects and launches the native `codex.exe` behind npm's `codex.cmd` shim so Codex availability checks and dispatch work.
@@ -20,7 +21,7 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 ## Install in DSH
 
-**Upgrade to 0.8.4 or later** for CLI session continuity, DSH 0.2.2-rc.5 compatibility, Windows Codex detection, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
+**Upgrade to 0.8.5 or later** for CLI session continuity, DSH 0.2.2-rc.5 compatibility, Windows Codex detection, Codex dispatch in any working directory, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
 
 1. In DSH, open **插件** (Plugins) → **已安装** (Installed) → **添加插件** (Add plugin).
 2. Enter `https://github.com/xwl90de/dsh-super-conductor` as the source and install it.

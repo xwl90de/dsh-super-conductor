@@ -8,7 +8,7 @@
   "stderrTailChars": 2000,
   "errorDetailChars": 500,
   "agents": [
-    {"id": "codex", "name": "Codex", "argv": ["codex", "exec", "-"], "install": "npm i -g @openai/codex（或软链已有 codex-cli：ln -s ~/.codex/plugins/.plugin-appserver/codex ~/.local/bin/codex）", "stdin": true, "modelEnv": "CONDUCTOR_CODEX_MODEL"},
+    {"id": "codex", "name": "Codex", "argv": ["codex", "exec", "--skip-git-repo-check", "-"], "install": "npm i -g @openai/codex（或软链已有 codex-cli：ln -s ~/.codex/plugins/.plugin-appserver/codex ~/.local/bin/codex）", "stdin": true, "modelEnv": "CONDUCTOR_CODEX_MODEL"},
     {"id": "claude-code", "name": "Claude Code", "argv": ["claude", "-p", "--output-format", "text"], "install": "npm i -g @anthropic-ai/claude-code", "stdin": true},
     {"id": "trae", "name": "TraeCode", "argv": ["traecli", "exec", "{task}"], "install": "TraeCode CLI：https://docs.trae.cn/cli_command-line-parameters"},
     {"id": "opencode", "name": "OpenCode", "argv": ["opencode", "run", "{task}"], "install": "npm i -g opencode-ai"},

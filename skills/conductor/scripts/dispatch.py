@@ -13,8 +13,9 @@
 结果打印到 stdout，作为模型回答的依据；失败以非零退出码 + stderr 提示。
 
 配置（可选，环境变量或 ~/.dsh/secrets/media-tools.env）:
-  CONDUCTOR_CWD=/path/to/git/repo   派活的工作目录（Codex 要求在受信任的
-                                    git 仓库里运行）；缺省用当前目录。
+  CONDUCTOR_CWD=/path/to/repo      派活的工作目录；缺省用当前目录。
+                                   Codex 模板已带 --skip-git-repo-check，
+                                   可在任意目录运行。
   CONDUCTOR_CODEX_MODEL=<model>     覆盖 Codex 默认模型。Codex 会读共享的
                                     ~/.codex/config.toml，若其中的模型当前账号
                                     不可用，用这个变量插入 `exec -m <model>`。

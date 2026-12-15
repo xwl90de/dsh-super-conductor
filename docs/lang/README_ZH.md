@@ -13,6 +13,7 @@
 
 ## 更新内容
 
+- **v0.8.5** — 修复 Codex 在非受信任目录投递失败：派活模板自带 `--skip-git-repo-check`，非 git 或未受信任的工作目录不再报退出码 1，模型覆盖与 Bot 续聊同样适用。
 - **v0.8.4** — 指挥官支持在侧栏检查并安装 GitHub 正式版，根据 DSH 返回的应用状态提示重新加载界面或重启。
 - **v0.8.3** — Codex 和 Claude Code Bot 按群聊和私聊分别续聊，通过标准输入接收任务，并实时显示工具调用和文件变更。Windows 支持更多 npm 安装的 CLI，12 个 CLI 共用一份配置。
 - **v0.8.2** — 兼容性修复：在 DSH 0.2.2-rc.5 等未提供 `connection.authentication` 服务的旧宿主上也能正常注册并加载指挥官；Windows 下自动识别并启动 npm `codex.cmd` shim 背后的原生 `codex.exe`，Codex 检测与派活均可正常使用。
@@ -20,7 +21,7 @@
 
 ## 在 DSH 中安装
 
-**请升级到 0.8.4 或更高版本**，以使用 CLI 续聊功能、兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
+**请升级到 0.8.5 或更高版本**，以使用 CLI 续聊功能、兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex、在任意工作目录派遣 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
 
 1. 在 DSH 左栏打开「插件」，进入「已安装」，点击「添加插件」。
 2. 输入 `https://github.com/xwl90de/dsh-super-conductor`，点「安装」。

@@ -89,7 +89,7 @@ class BuildArgvTests(unittest.TestCase):
     def test_codex_model_override_is_inserted_after_exec(self):
         with mock.patch.object(dispatch, "load_conf", return_value="gpt-5-codex"):
             argv = dispatch.build_argv("codex", dispatch.AGENTS["codex"], "do it")
-        self.assertEqual(argv, ["codex", "exec", "-m", "gpt-5-codex", "-"])
+        self.assertEqual(argv, ["codex", "exec", "-m", "gpt-5-codex", "--skip-git-repo-check", "-"])
 
     def test_other_agents_ignore_the_codex_override(self):
         with mock.patch.object(dispatch, "load_conf", return_value="gpt-5-codex"):
