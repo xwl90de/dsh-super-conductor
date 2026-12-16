@@ -485,7 +485,7 @@ window.__ModuleLoader__.load({
     const COPY = {
       zh: {
         ...Object.fromEntries(Object.keys(GROUP_EN).map(message => [message, message])),
-        panel: '指挥官 · 群聊与 Bot',
+        panel: '调度中心',
         'nav.bots': 'Bot',
         title: '大肥鱼指挥官',
         subtitle: '深海作战室 · 鱼群编队实时战报',
@@ -652,7 +652,7 @@ window.__ModuleLoader__.load({
       },
       en: {
         ...GROUP_EN,
-        panel: 'Commander · Chats & Bots',
+        panel: 'Dispatch Center',
         'nav.bots': 'Bots',
         title: 'Big Fat Fish Commander',
         subtitle: 'Deep-Sea War Room · live fleet dispatches',

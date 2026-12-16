@@ -27,7 +27,7 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 1. In DSH, open **插件** (Plugins) → **已安装** (Installed) → **添加插件** (Add plugin).
 2. Enter `https://github.com/xwl90de/dsh-super-conductor` as the source and install it.
-3. Restart DSH if prompted, then open **Commander · Chats & Bots** (**指挥官 · 群聊与 Bot**) in the left sidebar.
+3. Restart DSH if prompted, then open **Dispatch Center** (**调度中心**) in the left sidebar.
 
 The CLI equivalent installs the bundle into the desktop profile:
 

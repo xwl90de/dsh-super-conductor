@@ -107,7 +107,7 @@ test('apply registers the panel row above 更多 and its main page', () => {
   assert.equal(sidebar.spec.id, 'conductor')
   assert.equal(sidebar.spec.order, 1000, 'launcher appears before its group rows')
   assert.equal(typeof sidebar.spec.label, 'function')
-  assert.equal(sidebar.spec.label(), '指挥官 · 群聊与 Bot')
+  assert.equal(sidebar.spec.label(), '调度中心')
   assert.equal(sidebar.spec.locale, 'conductorCrew')
   assert.equal(typeof sidebar.component, 'function')
 
