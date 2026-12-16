@@ -18,6 +18,7 @@
     {"id": "qwen", "name": "Qwen Code", "argv": ["qwen", "--prompt", "{task}"], "install": "npm i -g @qwen-code/qwen-code"},
     {"id": "copilot", "name": "Copilot CLI", "argv": ["copilot", "-p", "{task}", "--allow-all-tools"], "install": "npm i -g @github/copilot（无头模式自动带 --allow-all-tools 放行工具）"},
     {"id": "workbuddy", "name": "WorkBuddy", "argv": ["workbuddy", "-p", "{task}"], "install": "见官方教程"},
+    {"id": "workbuddy-ai", "name": "WorkBuddy AI", "argv": ["workbuddy-ai", "-p"], "stdin": true, "detect": "workbuddy-ai", "env": {"CODEBUDDY_FORCE_LITE_WB_BUNDLE": "1", "CODEBUDDY_CREDENTIALS_IN_MEMORY": "0"}, "install": "安装并运行 WorkBuddy AI 桌面版（国际版），自动探测内置 CLI；也可设置 CONDUCTOR_WORKBUDDY_AI_CLI 指向 cli/bin/codebuddy"},
     {"id": "grok", "name": "Grok CLI", "argv": ["grok", "-p", "{task}"], "install": "npm i -g @xai-official/grok（或 curl -fsSL https://x.ai/cli/install.sh | bash）"},
     {"id": "omp", "name": "Oh My Pi", "argv": ["omp", "-p", "{task}"], "install": "bun install -g @oh-my-pi/pi-coding-agent"}
   ]

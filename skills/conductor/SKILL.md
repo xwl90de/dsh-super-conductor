@@ -28,7 +28,7 @@ python3 scripts/dispatch.py <agent> "<任务>"
 python3 scripts/dispatch.py --timeout-minutes 60 omp "<长任务>"
 ```
 
-- `agent` 可选：`codex` / `claude-code` / `trae` / `opencode` / `gemini` / `cursor` / `kimi` / `qwen` / `copilot` / `workbuddy` / `grok` / `omp`（Oh My Pi）
+- `agent` 可选：`codex` / `claude-code` / `trae` / `opencode` / `gemini` / `cursor` / `kimi` / `qwen` / `copilot` / `workbuddy` / `workbuddy-ai`（WorkBuddy AI 国际版，自动探测桌面版内置 CLI；未登录时自动弹出默认浏览器完成登录）/ `grok` / `omp`（Oh My Pi）
 - 默认时限 30 分钟，长任务可在 `agent` 前加 `--timeout-minutes 60` 或 `--timeout-minutes 120`。超时会终止进程树，并在 stderr 的超时回执中保留已有 stdout 和 stderr 摘录。向用户汇报这些结果时注明任务未完成。
 - 在 DSH 中，优先用 `conductor_dispatch`。只安装了独立 Skill 时，若 bash 工具提供 `run_in_background`，可在后台运行脚本并用 `job_output` 等待结果，由脚本执行所选时限。前台 bash 受宿主的超时上限约束。
 - 任务必须**自包含**：对方看不到本会话的任何上下文，背景、约束、期望产出全部写进任务文本。

@@ -13,6 +13,7 @@
 
 ## 更新内容
 
+- **v0.8.6** — 新增 WorkBuddy AI（国际版）支持：自动探测桌面版内置 CLI，需要登录时自动用默认浏览器完成一次授权，CLI 登录态与桌面版隔离；CLI 连接和 Bot 新增「消耗积分」策略（同意 / 不同意），同意后该 Bot 的所有会话自动允许消耗积分的技能与生成工具，不同意则自动拒绝，均不弹确认卡片。
 - **v0.8.5** — 修复 Codex 在非受信任目录投递失败：派活模板自带 `--skip-git-repo-check`，非 git 或未受信任的工作目录不再报退出码 1，模型覆盖与 Bot 续聊同样适用。
 - **v0.8.4** — 指挥官支持在侧栏检查并安装 GitHub 正式版，根据 DSH 返回的应用状态提示重新加载界面或重启。
 - **v0.8.3** — Codex 和 Claude Code Bot 按群聊和私聊分别续聊，通过标准输入接收任务，并实时显示工具调用和文件变更。Windows 支持更多 npm 安装的 CLI，12 个 CLI 共用一份配置。
@@ -21,7 +22,7 @@
 
 ## 在 DSH 中安装
 
-**请升级到 0.8.5 或更高版本**，以使用 CLI 续聊功能、兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex、在任意工作目录派遣 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
+**请升级到 0.8.6 或更高版本**，以使用 WorkBuddy AI 自动登录与积分消耗授权、CLI 续聊功能、兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex、在任意工作目录派遣 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
 
 1. 在 DSH 左栏打开「插件」，进入「已安装」，点击「添加插件」。
 2. 输入 `https://github.com/xwl90de/dsh-super-conductor`，点「安装」。
@@ -94,7 +95,7 @@ Codex 和 Claude Code 按会话和 Bot 分别保存原生会话 ID，重启后�
 
 打开「舰队 → 派工记录」，可查看本机能找到哪些 CLI，以及通过 `conductor_dispatch` 发出的任务进度。「连接」和「派遣」会打开一条可编辑的 DSH 草稿，核对工作区和任务后再发送。
 
-支持 Codex、Claude Code、TraeCode、OpenCode、Gemini CLI、Cursor CLI、Kimi CLI、Qwen Code、Copilot CLI、WorkBuddy、Grok CLI 和 Oh My Pi（`omp`）。使用哪个 CLI，就安装并登录哪个。舰队页能检测可执行程序，登录状态由各 CLI 自己管理，任务消耗目标 CLI 的账号额度。[Oh My Pi 安装说明](https://github.com/can1357/oh-my-pi#install)
+支持 Codex、Claude Code、TraeCode、OpenCode、Gemini CLI、Cursor CLI、Kimi CLI、Qwen Code、Copilot CLI、WorkBuddy、WorkBuddy AI、Grok CLI 和 Oh My Pi（`omp`）。使用哪个 CLI，就安装并登录哪个。舰队页能检测可执行程序，登录状态由各 CLI 自己管理，任务消耗目标 CLI 的账号额度。WorkBuddy AI 会自动探测已安装的 WorkBuddy AI 桌面版（国际版）内置 CLI，无需配置 PATH；该 CLI 未登录时会自动弹出默认浏览器完成一次登录。[Oh My Pi 安装说明](https://github.com/can1357/oh-my-pi#install)
 
 单次派遣默认 **30 分钟**。长任务可以在「派遣」窗口选择 **60** 或 **120 分钟**，也可以给 `conductor_dispatch` 传入 `timeoutMinutes: 60` 或 `timeoutMinutes: 120`。超时回执会附上已收到的标准输出和错误输出摘录。
 

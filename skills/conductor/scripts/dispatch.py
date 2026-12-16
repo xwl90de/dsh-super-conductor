@@ -19,6 +19,8 @@
   CONDUCTOR_CODEX_MODEL=<model>     覆盖 Codex 默认模型。Codex 会读共享的
                                     ~/.codex/config.toml，若其中的模型当前账号
                                     不可用，用这个变量插入 `exec -m <model>`。
+  CONDUCTOR_WORKBUDDY_AI_CLI=<path> 指定 WorkBuddy AI（国际版）内置 CLI 的
+                                    cli/bin/codebuddy 路径；缺省自动探测安装目录。
 
 平台说明:
   * Windows：脚本按 PATHEXT 解析 npm 的 .CMD shim 后再启动；输出统一按
@@ -36,6 +38,10 @@ import signal
 import subprocess
 import sys
 import threading
+import time
+import urllib.error
+import urllib.request
+import webbrowser
 from pathlib import Path
 
 CONFIG = json.loads(Path(__file__).with_name("dispatch.json").read_text(encoding="utf-8"))
@@ -67,8 +73,126 @@ def load_conf(name):
     return None
 
 
+WORKBUDDY_AI_BIN = "workbuddy-ai"
+WORKBUDDY_AI_CLI_PARTS = ("resources", "app.asar.unpacked", "cli", "bin", "codebuddy")
+WORKBUDDY_AI_CLI_MAC_PARTS = ("Resources", "app.asar.unpacked", "cli", "bin", "codebuddy")
+
+
+def _cli_at(root):
+    for parts in (WORKBUDDY_AI_CLI_PARTS, WORKBUDDY_AI_CLI_MAC_PARTS):
+        candidate = Path(root).joinpath(*parts)
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def _cli_under_versioned(root, preferred):
+    direct = _cli_at(root)
+    if direct:
+        return direct
+    versions = Path(root) / "versions"
+    try:
+        names = sorted((p.name for p in versions.iterdir() if p.is_dir()), reverse=True)
+    except OSError:
+        return None
+    for name in dict.fromkeys([*preferred, *names]):
+        candidate = _cli_at(versions / name)
+        if candidate:
+            return candidate
+    return None
+
+
+def find_workbuddy_ai_cli():
+    """Locate the CLI bundled with the WorkBuddy AI (international) desktop app."""
+    override = load_conf("CONDUCTOR_WORKBUDDY_AI_CLI")
+    if override and Path(override).is_file():
+        return override
+    preferred = []
+    config_dir = os.environ.get("WORKBUDDY_CONFIG_DIR", "").strip()
+    if config_dir:
+        try:
+            version = json.loads(Path(config_dir, "last-launch.json").read_text(encoding="utf-8")).get("version")
+            if isinstance(version, str) and version:
+                preferred.append(version)
+        except (OSError, ValueError):
+            pass
+    home = os.environ.get("WORKBUDDY_AI_HOME", "").strip()
+    if home:
+        candidate = _cli_under_versioned(home, preferred)
+        if candidate:
+            return candidate
+    resources = os.environ.get("WORKBUDDY_RESOURCES_PATH", "").strip()
+    if resources:
+        candidate = _cli_at(Path(resources).parent) or _cli_at(resources)
+        if candidate:
+            return candidate
+    roots = []
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        roots.extend([
+            str(Path(local) / "Programs" / "WorkBuddyAI"),
+            str(Path(local) / "WorkBuddyAI"),
+            str(Path(local) / "Programs" / "WorkBuddy AI"),
+        ])
+    for base in (os.environ.get("ProgramFiles", "").strip(), os.environ.get("ProgramFiles(x86)", "").strip()):
+        if base:
+            roots.append(str(Path(base) / "WorkBuddyAI"))
+    if os.name == "nt":
+        roots.extend(f"{chr(code)}:\\WorkBuddyAI" for code in range(65, 91))
+    elif sys.platform == "darwin":
+        roots.append("/Applications/WorkBuddy AI.app/Contents")
+    else:
+        roots.append("/opt/WorkBuddyAI")
+        roots.append(str(Path.home() / ".local" / "share" / "WorkBuddyAI"))
+    for root in roots:
+        candidate = _cli_under_versioned(root, preferred)
+        if candidate:
+            return candidate
+    return None
+
+
+def find_workbuddy_ai_node():
+    """Node runtime used to launch the WorkBuddy AI CLI script."""
+    versions = Path.home() / ".workbuddy-ai" / "binaries" / "node" / "versions"
+    relative = ("node.exe",) if os.name == "nt" else ("bin", "node")
+    names = []
+    try:
+        names.append((versions / "current").read_text(encoding="utf-8").strip())
+    except OSError:
+        pass
+    try:
+        names.extend(sorted((p.name for p in versions.iterdir() if p.is_dir()), reverse=True))
+    except OSError:
+        pass
+    for name in names:
+        if not name:
+            continue
+        candidate = versions / name / Path(*relative)
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("node")
+
+
+def workbuddy_ai_prefix(requested=""):
+    candidate = requested.strip() if isinstance(requested, str) else ""
+    if candidate and candidate != WORKBUDDY_AI_BIN:
+        if not Path(candidate).is_file():
+            return None
+        script = candidate
+    else:
+        script = find_workbuddy_ai_cli() or ""
+    if not script:
+        return None
+    if script.lower().endswith(".exe"):
+        return [script]
+    node = find_workbuddy_ai_node()
+    return [node, script] if node else None
+
+
 def resolve_binary(cfg):
     """Resolve the configured executable without invoking it (handles Windows .CMD via PATHEXT)."""
+    if cfg.get("detect") == WORKBUDDY_AI_BIN:
+        return find_workbuddy_ai_cli()
     return shutil.which(cfg["argv"][0])
 
 
@@ -84,6 +208,11 @@ def build_argv(agent_id, cfg, task):
 
 def resolved_argv(cfg, argv):
     """Launch the PATH-resolved executable so Windows .CMD shims work without a shell."""
+    if cfg.get("detect") == WORKBUDDY_AI_BIN:
+        prefix = workbuddy_ai_prefix(argv[0] if argv else "")
+        if not prefix:
+            raise OSError("未检测到 WorkBuddy AI 安装目录，请先安装并运行 WorkBuddy AI 桌面版（国际版）")
+        return [*prefix, *argv[1:]]
     resolved = resolve_binary(cfg)
     if not resolved:
         return argv
@@ -267,7 +396,186 @@ def _pump(stream, buf):
             pass
 
 
-def run_agent(argv, cwd, timeout=DEFAULT_TIMEOUT_MINUTES * 60, stdin=subprocess.DEVNULL):
+WORKBUDDY_AI_LOGIN_TIMEOUT_SECONDS = 180
+
+
+def parse_workbuddy_ai_serve_banner(text):
+    clean = re.sub(r"\x1b\[[0-9;]*m", "", text or "")
+    endpoint = re.search(r"Endpoint\s+(http://127\.0\.0\.1:\d+)", clean)
+    password = re.search(r"Password\s+(\S+)", clean)
+    if endpoint and password:
+        return endpoint.group(1), password.group(1)
+    return None
+
+
+def workbuddy_ai_cli_home():
+    """Dedicated home for the bundled CLI's auth store.
+
+    The desktop app rewrites the shared auth file with an at-rest encrypted
+    envelope the standalone CLI cannot decrypt, so the CLI keeps its own
+    plaintext login under this dir while CODEBUDDY_CONFIG_DIR still points at
+    the real ~/.codebuddy.
+    """
+    home = os.environ.get("USERPROFILE", "").strip() or os.environ.get("HOME", "").strip() or str(Path.home())
+    return Path(home) / ".dsh" / "conductor-workbuddy-ai-home"
+
+
+def workbuddy_ai_spawn_env(agent):
+    env = dict(agent.get("env", {}))
+    cli_home = workbuddy_ai_cli_home()
+    try:
+        cli_home.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    if os.name == "nt":
+        env["USERPROFILE"] = str(cli_home)
+    else:
+        env["HOME"] = str(cli_home)
+    real_home = os.environ.get("USERPROFILE", "").strip() or os.environ.get("HOME", "").strip() or str(Path.home())
+    real_config = Path(real_home) / ".codebuddy"
+    if "CODEBUDDY_CONFIG_DIR" not in env and not os.environ.get("CODEBUDDY_CONFIG_DIR") and real_config.is_dir():
+        env["CODEBUDDY_CONFIG_DIR"] = str(real_config)
+    return env
+
+
+def workbuddy_ai_auth_dir():
+    home = workbuddy_ai_cli_home()
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "CodeBuddyExtension" / "Data" / "Public" / "auth"
+    if os.name == "nt":
+        return home / "AppData" / "Local" / "CodeBuddyExtension" / "Data" / "Public" / "auth"
+    return home / ".local" / "share" / "CodeBuddyExtension" / "Data" / "Public" / "auth"
+
+
+def workbuddy_ai_auth_state():
+    directory = workbuddy_ai_auth_dir()
+    try:
+        files = []
+        logged_in = False
+        for entry in sorted(directory.iterdir()):
+            if entry.suffix != ".info" or not entry.is_file():
+                continue
+            stat = entry.stat()
+            files.append(f"{entry}:{stat.st_mtime_ns}:{stat.st_size}")
+            if not logged_in:
+                try:
+                    data = json.loads(entry.read_text(encoding="utf-8"))
+                    token = (data.get("auth") or {}).get("accessToken")
+                    session_state = (data.get("auth") or {}).get("sessionState")
+                    uid = (data.get("account") or {}).get("uid")
+                    # Tokens may stay at-rest encrypted ("$wbEncrypted") for the
+                    # desktop app; a fresh sessionState + account uid still
+                    # proves the login went through.
+                    if isinstance(token, str) and token.strip():
+                        logged_in = True
+                    elif isinstance(session_state, str) and session_state.strip() and isinstance(uid, str) and uid.strip():
+                        logged_in = True
+                except (OSError, ValueError, AttributeError):
+                    pass
+        return tuple(files), logged_in
+    except OSError:
+        return (), False
+
+
+def open_workbuddy_ai_login_url(url):
+    if os.environ.get("CONDUCTOR_WORKBUDDY_AI_LOGIN_NO_BROWSER") == "1":
+        return False
+    if not isinstance(url, str) or not re.match(r"^https?://", url, re.I):
+        return False
+    try:
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
+
+
+def workbuddy_ai_login(agent, cwd, timeout_seconds=WORKBUDDY_AI_LOGIN_TIMEOUT_SECONDS):
+    """Start the bundled CLI in serve mode, trigger its account login flow and
+    wait for the browser login to be persisted. Returns (ok, error_message)."""
+    prefix = workbuddy_ai_prefix(agent["argv"][0] if agent.get("argv") else "")
+    if not prefix:
+        return False, "未检测到 WorkBuddy AI 安装目录"
+    env = {**os.environ, **workbuddy_ai_spawn_env(agent)}
+    try:
+        proc = subprocess.Popen(
+            [*prefix, "--serve", "--port", "0", "--host", "127.0.0.1"],
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError as error:
+        return False, f"登录服务启动失败：{error}"
+    out_lines = []
+    err_lines = []
+
+    def pump(stream, sink):
+        try:
+            for line in stream:
+                sink.append(line)
+        except (OSError, ValueError):
+            pass
+
+    threads = [
+        threading.Thread(target=pump, args=(proc.stdout, out_lines), daemon=True),
+        threading.Thread(target=pump, args=(proc.stderr, err_lines), daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    before_files, _ = workbuddy_ai_auth_state()
+    try:
+        banner = None
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            banner = parse_workbuddy_ai_serve_banner("".join(out_lines))
+            if banner or proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        if not banner:
+            detail = "".join(err_lines).strip() or "".join(out_lines).strip() or "(无输出)"
+            return False, f"登录服务启动失败：{error_detail(detail)}"
+        endpoint, password = banner
+        request = urllib.request.Request(
+            endpoint + "/api/v1/auth/account/login",
+            data=b"{}",
+            method="POST",
+            headers={
+                "content-type": "application/json",
+                "x-codebuddy-request": "1",
+                "authorization": "Bearer " + password,
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                payload = json.loads(response.read().decode("utf-8", "replace") or "{}")
+        except (OSError, ValueError, urllib.error.URLError) as error:
+            return False, f"登录请求失败：{error}"
+        auth_url = (payload.get("data") or {}).get("authUrl") or payload.get("authUrl")
+        if not isinstance(auth_url, str) or not auth_url:
+            return False, "登录请求未返回登录地址"
+        open_workbuddy_ai_login_url(auth_url)
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            time.sleep(1)
+            files, logged_in = workbuddy_ai_auth_state()
+            if logged_in and files != before_files:
+                time.sleep(0.5)
+                return True, ""
+        return False, "已打开浏览器等待登录，但超时未完成；请完成登录后重试。"
+    finally:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+
+
+def run_agent(argv, cwd, timeout=DEFAULT_TIMEOUT_MINUTES * 60, stdin=subprocess.DEVNULL, env=None):
     """Run one agent CLI with bounded output; return (code, out_buf, err_buf, timed_out).
 
     On timeout the whole process tree is terminated, so a hung CLI cannot
@@ -276,6 +584,8 @@ def run_agent(argv, cwd, timeout=DEFAULT_TIMEOUT_MINUTES * 60, stdin=subprocess.
     popen_kwargs = {}
     if os.name != "nt":
         popen_kwargs["start_new_session"] = True  # own process group → os.killpg works
+    if env:
+        popen_kwargs["env"] = env
     proc = subprocess.Popen(
         argv,
         stdin=stdin,
@@ -344,35 +654,51 @@ def main():
     cwd = load_conf("CONDUCTOR_CWD") or os.getcwd()
     if dry_run:
         sys.exit(render_plan(agent_id, agent, task, cwd, timeout_minutes))
-    try:
-        argv = resolved_argv(agent, build_argv(agent_id, agent, task))
-        if agent.get("stdin"):
-            # A seekable input avoids blocking the timeout loop on a full pipe.
-            with tempfile.TemporaryFile() as source:
-                source.write(task.encode("utf-8"))
-                source.seek(0)
-                code, out_buf, err_buf, timed_out = run_agent(argv, cwd, timeout_minutes * 60, source)
-        else:
-            code, out_buf, err_buf, timed_out = run_agent(argv, cwd, timeout=timeout_minutes * 60)
-    except FileNotFoundError:
-        sys.exit(f"{agent['name']} 未安装（或不在 PATH）。安装：{agent['install']}（可先运行 dispatch.py doctor）")
-    except OSError as error:
-        sys.exit(f"{agent['name']} 启动失败：{error}。安装：{agent['install']}")
-    if timed_out:
-        parts = [f"{agent['name']} 超时（{timeout_minutes} 分钟），已请求终止进程树。"]
+    login_attempted = False
+    while True:
+        try:
+            argv = resolved_argv(agent, build_argv(agent_id, agent, task))
+            run_kwargs = {}
+            if agent.get("env") or agent.get("detect") == WORKBUDDY_AI_BIN:
+                extra = workbuddy_ai_spawn_env(agent) if agent.get("detect") == WORKBUDDY_AI_BIN else agent["env"]
+                run_kwargs["env"] = {**os.environ, **extra}
+            if agent.get("stdin"):
+                # A seekable input avoids blocking the timeout loop on a full pipe.
+                with tempfile.TemporaryFile() as source:
+                    source.write(task.encode("utf-8"))
+                    source.seek(0)
+                    code, out_buf, err_buf, timed_out = run_agent(argv, cwd, timeout_minutes * 60, source, **run_kwargs)
+            else:
+                code, out_buf, err_buf, timed_out = run_agent(argv, cwd, timeout=timeout_minutes * 60, **run_kwargs)
+        except FileNotFoundError:
+            sys.exit(f"{agent['name']} 未安装（或不在 PATH）。安装：{agent['install']}（可先运行 dispatch.py doctor）")
+        except OSError as error:
+            sys.exit(f"{agent['name']} 启动失败：{error}。安装：{agent['install']}")
+        if timed_out:
+            parts = [f"{agent['name']} 超时（{timeout_minutes} 分钟），已请求终止进程树。"]
+            stdout_text = clip(out_buf.head(), out_buf.tail, out_buf.total)
+            stderr_text = format_stderr(err_buf).strip()
+            if stdout_text:
+                parts.append(f"超时前 stdout：\n{stdout_text}")
+            if stderr_text:
+                parts.append(f"超时前 stderr：\n{stderr_text}")
+            sys.exit("\n\n".join(parts))
+        if code != 0:
+            stderr_text = format_stderr(err_buf).strip()
+            stdout_text = clip(out_buf.head(), out_buf.tail, out_buf.total)
+            detail = error_detail(stderr_text or stdout_text)
+            sys.exit(f"{agent['name']} 退出码 {code}：{detail}")
         stdout_text = clip(out_buf.head(), out_buf.tail, out_buf.total)
-        stderr_text = format_stderr(err_buf).strip()
-        if stdout_text:
-            parts.append(f"超时前 stdout：\n{stdout_text}")
-        if stderr_text:
-            parts.append(f"超时前 stderr：\n{stderr_text}")
-        sys.exit("\n\n".join(parts))
-    if code != 0:
-        stderr_text = format_stderr(err_buf).strip()
-        stdout_text = clip(out_buf.head(), out_buf.tail, out_buf.total)
-        detail = error_detail(stderr_text or stdout_text)
-        sys.exit(f"{agent['name']} 退出码 {code}：{detail}")
-    print(clip(out_buf.head(), out_buf.tail, out_buf.total))
+        if not stdout_text and "Authentication required" in format_stderr(err_buf):
+            if agent.get("detect") == WORKBUDDY_AI_BIN and not login_attempted:
+                login_attempted = True
+                ok, error = workbuddy_ai_login(agent, cwd)
+                if ok:
+                    continue
+                sys.exit(f"{agent['name']} 尚未登录，自动登录未完成：{error}")
+            sys.exit(f"{agent['name']} 尚未登录：请先运行内置 CLI 并执行 /login 完成一次登录。")
+        print(stdout_text)
+        return
 
 
 if __name__ == "__main__":

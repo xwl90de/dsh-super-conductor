@@ -12,6 +12,7 @@
 
 import assert from 'node:assert/strict'
 import { EventEmitter, getEventListeners } from 'node:events'
+import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -69,6 +70,52 @@ function fakeSubprocess(chunks, { exitCode = 0, signal = null, stderr = '', reso
     }
   }
   return service
+}
+
+/**
+ * Minimal stream-json CLI stand-in: records stdin lines, asks for credit
+ * approval (Skill) then an interactive question, and reports the result once
+ * both control requests were answered.
+ */
+function fakeStreamJsonSubprocess() {
+  const stdout = new EventEmitter()
+  const stderr = new EventEmitter()
+  const sent = []
+  let buffer = ''
+  let resolveDone
+  const done = new Promise((resolve) => { resolveDone = resolve })
+  const emit = (event) => stdout.emit('data', Buffer.from(JSON.stringify(event) + '\n'))
+  const stdin = {
+    write(chunk) {
+      buffer += String(chunk)
+      let index
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index)
+        buffer = buffer.slice(index + 1)
+        if (!line.trim()) continue
+        const message = JSON.parse(line)
+        sent.push(message)
+        if (message.type === 'user') {
+          setImmediate(() => {
+            emit({ type: 'system', subtype: 'init', session_id: 'session-1' })
+            emit({ type: 'control_request', request_id: 'perm_1', request: {
+              subtype: 'can_use_tool', tool_name: 'Skill', input: { skill: 'ai-photo' }, tool_use_id: 'tool-1',
+            } })
+          })
+        } else if (message.type === 'control_response' && message.response?.request_id === 'perm_1') {
+          setImmediate(() => emit({ type: 'control_request', request_id: 'perm_2', request: {
+            subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [] }, tool_use_id: 'tool-2',
+          } }))
+        } else if (message.type === 'control_response' && message.response?.request_id === 'perm_2') {
+          setImmediate(() => emit({ type: 'result', subtype: 'success', session_id: 'session-1', result: '完成' }))
+        }
+      }
+    },
+    end() { resolveDone({ exitCode: 0, signal: null }) },
+  }
+  const child = { stdout, stderr, stdin, terminate() {}, done }
+  const service = { spawn(spec) { service.spec = spec; return child } }
+  return { service, sent }
 }
 
 function makeContext() {
@@ -355,6 +402,219 @@ for (const [label, loader] of LOADERS) {
   })
 }
 
+for (const [label, loader] of LOADERS) test(label + ': WorkBuddy AI detects the bundled CLI under the desktop install root', async () => {
+  const root = mkdtempSync(join(testHome, 'wb-ai-'))
+  const script = join(root, 'versions', '5.12.5', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy')
+  mkdirSync(dirname(script), { recursive: true })
+  writeFileSync(script, '#!/usr/bin/env node\n')
+  const previous = process.env.WORKBUDDY_AI_HOME
+  const previousConfig = process.env.WORKBUDDY_CONFIG_DIR
+  process.env.WORKBUDDY_AI_HOME = root
+  process.env.WORKBUDDY_CONFIG_DIR = join(root, 'config')
+  try {
+    const { state, tool } = loader()
+    state.subprocess = fakeSubprocess(['ok'])
+    const plan = await tool.execute({ agent: 'workbuddy-ai', task: 'hello', dryRun: true }, EXEC)
+    assert.ok(plan.includes(script), plan)
+    const task = 'large task\nline two'
+    assert.equal(await tool.execute({ agent: 'workbuddy-ai', task }, EXEC), 'ok')
+    assert.equal(state.subprocess.spec.argv.at(-1), '-p')
+    assert.equal(state.subprocess.spec.argv.at(-2), script)
+    const env = state.subprocess.spec.env
+    assert.equal(env.CODEBUDDY_FORCE_LITE_WB_BUNDLE, '1')
+    assert.equal(env.CODEBUDDY_CREDENTIALS_IN_MEMORY, '0')
+    const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+    assert.ok(env[homeKey].endsWith(join('.dsh', 'conductor-workbuddy-ai-home')), 'CLI auth store is isolated')
+    assert.deepEqual(state.subprocess.spec.stdio.stdin, { data: task })
+  } finally {
+    if (previous === undefined) delete process.env.WORKBUDDY_AI_HOME
+    else process.env.WORKBUDDY_AI_HOME = previous
+    if (previousConfig === undefined) delete process.env.WORKBUDDY_CONFIG_DIR
+    else process.env.WORKBUDDY_CONFIG_DIR = previousConfig
+  }
+})
+
+for (const [label, loader] of LOADERS) test(label + ': WorkBuddy AI surfaces the login hint when the bundled CLI exits 0 without a reply', async () => {
+  const root = mkdtempSync(join(testHome, 'wb-ai-auth-'))
+  const script = join(root, 'versions', '5.12.5', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy')
+  mkdirSync(dirname(script), { recursive: true })
+  writeFileSync(script, '#!/usr/bin/env node\n')
+  const previous = process.env.WORKBUDDY_AI_HOME
+  process.env.WORKBUDDY_AI_HOME = root
+  try {
+    const { state, tool } = loader()
+    state.subprocess = fakeSubprocess([], {
+      stderr: 'Authentication required. Please use /login command to sign in to your account\n',
+    })
+    await assert.rejects(
+      tool.execute({ agent: 'workbuddy-ai', task: 'hello' }, EXEC),
+      /WorkBuddy AI 尚未登录/,
+    )
+  } finally {
+    if (previous === undefined) delete process.env.WORKBUDDY_AI_HOME
+    else process.env.WORKBUDDY_AI_HOME = previous
+  }
+})
+
+for (const [label, loader] of LOADERS) test(label + ': WorkBuddy AI opens the browser login flow and retries once after login', async () => {
+  const root = mkdtempSync(join(testHome, 'wb-ai-login-'))
+  const script = join(root, 'versions', '5.12.5', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy')
+  mkdirSync(dirname(script), { recursive: true })
+  writeFileSync(script, '#!/usr/bin/env node\n')
+  const authDir = process.platform === 'darwin'
+    ? join(root, '.dsh', 'conductor-workbuddy-ai-home', 'Library', 'Application Support', 'CodeBuddyExtension', 'Data', 'Public', 'auth')
+    : process.platform === 'win32'
+      ? join(root, '.dsh', 'conductor-workbuddy-ai-home', 'AppData', 'Local', 'CodeBuddyExtension', 'Data', 'Public', 'auth')
+      : join(root, '.dsh', 'conductor-workbuddy-ai-home', '.local', 'share', 'CodeBuddyExtension', 'Data', 'Public', 'auth')
+  mkdirSync(authDir, { recursive: true })
+  const authFile = join(authDir, 'workbuddy-desktop-ai.info')
+  writeFileSync(authFile, JSON.stringify({ auth: { accessToken: { $wbEncrypted: 1, envelope: 'old' } } }))
+  const previous = {
+    WORKBUDDY_AI_HOME: process.env.WORKBUDDY_AI_HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    HOME: process.env.HOME,
+    CODEBUDDY_CONFIG_DIR: process.env.CODEBUDDY_CONFIG_DIR,
+    CONDUCTOR_WORKBUDDY_AI_LOGIN_NO_BROWSER: process.env.CONDUCTOR_WORKBUDDY_AI_LOGIN_NO_BROWSER,
+  }
+  delete process.env.CODEBUDDY_CONFIG_DIR
+  process.env.WORKBUDDY_AI_HOME = root
+  process.env.USERPROFILE = root
+  process.env.HOME = root
+  process.env.CONDUCTOR_WORKBUDDY_AI_LOGIN_NO_BROWSER = '1'
+  mkdirSync(join(root, '.codebuddy'), { recursive: true })
+  const requests = []
+  const server = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk) => { body += chunk })
+    req.on('end', () => {
+      requests.push({ url: req.url, method: req.method, auth: req.headers.authorization, body })
+      if (req.method === 'POST' && req.url === '/api/v1/auth/account/login') {
+        writeFileSync(authFile, JSON.stringify({ auth: { accessToken: 'plain-token-from-login' } }))
+        res.setHeader('content-type', 'application/json')
+        res.end(JSON.stringify({ data: { success: true, authUrl: 'https://www.workbuddy.ai/login?state=test' } }))
+        return
+      }
+      res.statusCode = 404
+      res.end('{}')
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  try {
+    const { state, tool } = loader()
+    const calls = []
+    const makeChild = (chunks, { stderr = '' } = {}) => {
+      const stdout = new EventEmitter()
+      const stderrStream = new EventEmitter()
+      const done = new Promise((resolve) => {
+        setImmediate(() => {
+          for (const chunk of chunks) stdout.emit('data', Buffer.from(chunk))
+          if (stderr) stderrStream.emit('data', Buffer.from(stderr))
+          resolve({ exitCode: 0, signal: null })
+        })
+      })
+      return { stdout, stderr: stderrStream, stdin: { end() {} }, terminate() {}, done }
+    }
+    state.subprocess = {
+      spawn(spec) {
+        calls.push(spec)
+        if (spec.argv.includes('--serve')) {
+          const child = { stdout: new EventEmitter(), stderr: new EventEmitter(), stdin: { end() {} }, terminate() {}, done: new Promise(() => {}) }
+          setImmediate(() => {
+            child.stdout.emit('data', Buffer.from(`\n  CodeBuddy Code HTTP Server\n\n  Endpoint    http://127.0.0.1:${port}\n  Password    secret-pass\n`))
+          })
+          return child
+        }
+        const runs = calls.filter((call) => !call.argv.includes('--serve')).length
+        if (runs === 1) return makeChild([], { stderr: 'Authentication required. Please use /login command to sign in to your account\n' })
+        return makeChild(['ok'])
+      },
+    }
+    assert.equal(await tool.execute({ agent: 'workbuddy-ai', task: 'hello' }, EXEC), 'ok')
+    const normal = calls.filter((call) => !call.argv.includes('--serve'))
+    const serve = calls.filter((call) => call.argv.includes('--serve'))
+    assert.equal(normal.length, 2, 'dispatch retried once after login')
+    assert.equal(serve.length, 1, 'one temporary login server started')
+    assert.deepEqual(serve[0].argv.slice(-5), ['--serve', '--port', '0', '--host', '127.0.0.1'])
+    assert.equal(serve[0].env.CODEBUDDY_FORCE_LITE_WB_BUNDLE, '1')
+    const cliHome = join(root, '.dsh', 'conductor-workbuddy-ai-home')
+    assert.equal(process.platform === 'win32' ? serve[0].env.USERPROFILE : serve[0].env.HOME, cliHome, 'CLI auth store is isolated from the desktop app')
+    assert.equal(serve[0].env.CODEBUDDY_CONFIG_DIR, join(root, '.codebuddy'), 'CLI keeps the real config dir')
+    assert.equal(process.platform === 'win32' ? normal[0].env.USERPROFILE : normal[0].env.HOME, cliHome, 'dispatch also uses the isolated home')
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].url, '/api/v1/auth/account/login')
+    assert.equal(requests[0].auth, 'Bearer secret-pass')
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+})
+
+for (const [label, loader] of LOADERS) test(label + ': WorkBuddy AI CLI Bots with credits enabled auto-approve credit requests over stream-json', async () => {
+  const root = mkdtempSync(join(testHome, 'wb-ai-credits-'))
+  const script = join(root, 'versions', '5.12.5', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy')
+  mkdirSync(dirname(script), { recursive: true })
+  writeFileSync(script, '#!/usr/bin/env node\n')
+  const previous = process.env.WORKBUDDY_AI_HOME
+  process.env.WORKBUDDY_AI_HOME = root
+  try {
+    const { state, tool } = loader()
+    const fake = fakeStreamJsonSubprocess()
+    state.subprocess = fake.service
+    const status = []
+    let saved
+    const result = await tool.execute({ agent: 'workbuddy-ai', task: '生成一张图片' }, EXEC, {
+      connection: { id: 'c1', agentId: 'workbuddy-ai', allowCredits: true, timeoutMinutes: 30 },
+      cwd: root, onSession(id) { saved = id }, progress: text => status.push(text),
+    })
+    assert.equal(result, '完成')
+    assert.equal(saved, 'session-1')
+    assert.ok(status.includes('思考中'))
+    const argv = state.subprocess.spec.argv
+    assert.deepEqual(argv.slice(-5), ['--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose'])
+    assert.equal(state.subprocess.spec.stdio.stdin, 'pipe', 'stream-json keeps stdin open for control responses')
+    assert.deepEqual(fake.sent[0], { type: 'control_request', request_id: 'init_1', request: { subtype: 'initialize' } })
+    assert.equal(fake.sent[1].type, 'user')
+    assert.equal(fake.sent[1].message.content[0].text, '生成一张图片')
+    const skillReply = fake.sent.find(line => line.response?.request_id === 'perm_1')
+    assert.equal(skillReply.type, 'control_response')
+    assert.equal(skillReply.response.subtype, 'success')
+    assert.equal(skillReply.response.response.allowed, true, 'credit requests are approved when the connection allows credits')
+    const questionReply = fake.sent.find(line => line.response?.request_id === 'perm_2')
+    assert.equal(questionReply.response.response.allowed, false, 'non-credit requests are denied instead of hanging')
+    assert.match(questionReply.response.response.reason, /无法弹出交互确认/)
+  } finally {
+    if (previous === undefined) delete process.env.WORKBUDDY_AI_HOME
+    else process.env.WORKBUDDY_AI_HOME = previous
+  }
+})
+
+for (const [label, loader] of LOADERS) test(label + ': WorkBuddy AI CLI Bots without credits stay on the plain -p path', async () => {
+  const root = mkdtempSync(join(testHome, 'wb-ai-nocredits-'))
+  const script = join(root, 'versions', '5.12.5', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy')
+  mkdirSync(dirname(script), { recursive: true })
+  writeFileSync(script, '#!/usr/bin/env node\n')
+  const previous = process.env.WORKBUDDY_AI_HOME
+  process.env.WORKBUDDY_AI_HOME = root
+  try {
+    const { state, tool } = loader()
+    state.subprocess = fakeSubprocess(['denied'])
+    const task = '生成一张图片'
+    assert.equal(await tool.execute({ agent: 'workbuddy-ai', task }, EXEC, {
+      connection: { id: 'c1', agentId: 'workbuddy-ai', allowCredits: false, timeoutMinutes: 30 }, cwd: root,
+    }), 'denied')
+    assert.equal(state.subprocess.spec.argv.at(-1), '-p')
+    assert.ok(!state.subprocess.spec.argv.includes('stream-json'))
+    assert.deepEqual(state.subprocess.spec.stdio.stdin, { data: task })
+  } finally {
+    if (previous === undefined) delete process.env.WORKBUDDY_AI_HOME
+    else process.env.WORKBUDDY_AI_HOME = previous
+  }
+})
+
 test('Codex resumes the exact thread, sends long prompts via stdin and separates progress from the answer', async () => {
   const { state, tool } = loadIndexTool()
   const events = [
@@ -423,7 +683,12 @@ test('every CLI delivers the task exactly once through the configured input in b
       state.subprocess = fakeSubprocess(['ok'])
       await tool.execute({ agent: agent.id, task }, EXEC)
       const { argv, stdio } = state.subprocess.spec
-      assert.equal(argv[0], agent.argv[0])
+      if (agent.detect) {
+        assert.equal(argv.at(-1), '-p')
+        assert.ok(argv.length >= 3, 'detected CLI launches through its runtime')
+      } else {
+        assert.equal(argv[0], agent.argv[0])
+      }
       assert.deepEqual(argv.filter(arg => arg.includes(task)), agent.stdin ? [] : [task], agent.id)
       assert.deepEqual(stdio.stdin, agent.stdin ? { data: task } : 'pipe', agent.id)
     }

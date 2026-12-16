@@ -329,9 +329,11 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       if (executable && (!isAbsolute(executable) || executable.includes('\0'))) throw Error('可执行文件必须使用绝对路径')
       const timeoutMinutes = data.timeoutMinutes ?? 30
       if (!cli.timeouts.includes(timeoutMinutes)) throw Error('任务时限须为 30、60 或 120 分钟')
+      const allowCredits = data.allowCredits === true || data.allowCredits === 'allow' || data.allowCredits === 'true'
       const connection = {
         id: old?.id || randomUUID(), agentId: agent.id, name: clean(data.name, 60) || agent.name,
         executable, timeoutMinutes, model: agent.id === 'codex' ? clean(data.model, 160) : '',
+        ...(agent.id === 'workbuddy-ai' ? { allowCredits } : {}),
       }
       if (old) Object.assign(old, connection)
       else connections.push(connection)
@@ -401,8 +403,14 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       }
       if (image !== bot.image) bot.imageVersion = randomUUID().slice(0, 8)
       const reasoningEffort = model?.reasoning?.efforts?.some(e => e.id === data.reasoningEffort) ? data.reasoningEffort : undefined
+      // 积分消耗策略：undefined 表示跟随 CLI 连接，true/false 覆盖连接设置。
+      const allowCredits = kind === 'cli' && connection?.agentId === 'workbuddy-ai'
+        ? (data.allowCredits === 'allow' || data.allowCredits === true || data.allowCredits === 'true' ? true
+          : data.allowCredits === 'deny' || data.allowCredits === false || data.allowCredits === 'false' ? false
+            : undefined)
+        : undefined
       Object.assign(bot, { kind, nickname, provider: model?.provider, model: model?.id, modelName: model?.name || agent.name,
-        connectionId: connection?.id, reasoningEffort,
+        connectionId: connection?.id, reasoningEffort, allowCredits,
         role: clean(data.role, 200), preference: clean(data.preference, 2000), image,
         // Preserve numeric crew indices. New portraits use stable names independent of atlas layout.
         avatar: (Number.isInteger(data.avatar) && data.avatar >= 0 && data.avatar < 12) ||
@@ -624,7 +632,7 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       save()
       const scope = cliScope(room, connection)
       const output = (await cli.run({
-        connection: { ...connection }, cwd: room.workerCwd, task, signal,
+        connection: { ...connection, allowCredits: profile.allowCredits ?? connection.allowCredits ?? false }, cwd: room.workerCwd, task, signal,
         sessionId: member.cliSession?.scope === scope ? member.cliSession.id : undefined,
         onSession(id) { member.cliSession = { scope, id } },
         progress(label) {

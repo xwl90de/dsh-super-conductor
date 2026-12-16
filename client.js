@@ -173,6 +173,8 @@ window.__ModuleLoader__.load({
       "检测": "Check",
       "编辑": "Edit",
       "通过 PATH 查找 ": "Find on PATH: ",
+      "自动探测安装目录": "Detect the install directory automatically",
+      "留空，自动探测 WorkBuddy AI 安装目录": "Leave blank to auto-detect the WorkBuddy AI installation",
       "编辑 CLI 连接": "Edit CLI connection",
       "添加 CLI 连接": "Add CLI connection",
       "连接名称": "Connection name",
@@ -445,6 +447,14 @@ window.__ModuleLoader__.load({
       "投递超时：超过 {duration}仍未结束": "The delivery exceeded its time limit of {duration}",
       "{n} 分钟": "{n} min",
       "{n} 秒": "{n} sec",
+      "消耗积分": "Credit spending",
+      "同意": "Allow",
+      "不同意": "Deny",
+      "跟随连接（{policy}）": "Follow connection ({policy})",
+      "可消耗积分": "Credits allowed",
+      "不可消耗积分": "Credits blocked",
+      "同意后该 Bot 的所有会话会自动允许消耗积分的技能与生成工具；不同意则自动拒绝，均不会弹出确认卡片。": "Allow lets every session of this Bot use credit-spending Skills and generation tools automatically; Deny rejects them automatically. Neither shows a confirmation card.",
+      "同意后该连接下的 CLI Bot 会话会自动允许消耗积分的技能与生成工具；不同意则自动拒绝，均不会弹出确认卡片。": "Allow lets CLI Bot sessions on this connection use credit-spending Skills and generation tools automatically; Deny rejects them automatically. Neither shows a confirmation card.",
     }
 
     function translateDeliveryMessage(message) {
@@ -807,6 +817,7 @@ window.__ModuleLoader__.load({
       { id: 'workbuddy', name: 'WorkBuddy', accent: '#a6e1b9' },
       { id: 'grok', name: 'Grok CLI', accent: '#9aa0a6' },
       { id: 'omp', name: 'Oh My Pi', accent: '#f2ad62' },
+      { id: 'workbuddy-ai', name: 'WorkBuddy AI', accent: '#a6e1b9' },
     ]
 
     let t = (key, vars) => interpolate(COPY.zh[key] ?? key, vars)
@@ -1561,7 +1572,9 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
 
     function CrewAvatar({ crew, size = 46 }) {
       // The OpenCode and Cursor portraits occupy each other's atlas cells.
-      const atlasId = crew.id === 'opencode' ? 'cursor' : crew.id === 'cursor' ? 'opencode' : crew.id
+      // WorkBuddy AI shares the WorkBuddy artwork and has no atlas cell of its own.
+      const atlasId = crew.id === 'opencode' ? 'cursor' : crew.id === 'cursor' ? 'opencode'
+        : crew.id === 'workbuddy-ai' ? 'workbuddy' : crew.id
       const index = Math.max(0, CREW.findIndex((item) => item.id === atlasId))
       return h('span', { className: 'dshc-avatar', style: { width: size, height: size, fontSize: Math.round(size * .46) },
         role: 'img', 'aria-label': t('avatar.alt', { name: crew.name }) },
@@ -1961,7 +1974,9 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
         h('div', { className: 'dshc-portraits', role: 'group', 'aria-label': t(title) }, ...choices))
       return h('div', { className: 'dshc-portrait-groups' },
         group('模型头像', MODEL_FACES.map(([key, label]) => choice(key, label))),
-        group('经典头像', CREW.map((crew, index) => choice(index, crew.name))))
+        group('经典头像', CREW.map((crew, index) => [crew, index])
+          .filter(([crew]) => crew.id !== 'workbuddy-ai')
+          .map(([crew, index]) => choice(index, crew.name))))
     }
 
     const nativePost = (action, data, signal) => api('/native/' + action, {
@@ -2214,6 +2229,12 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
               h('label', null, t('CLI 连接'), h('select', { value: connectionId, onChange: e => setConnection(e.target.value) },
                 option('', t('选择已保存的连接')), ...connections.map(c => option(c.id, c.name)))),
               h('p', { className: 'dshc-dialog-note' }, t('CLI Bot 可作为普通成员被 @ 或由主管派工。任务文字会交给所选 CLI。')),
+              connection?.agentId === 'workbuddy-ai' && h('label', null, t('消耗积分'),
+                h('select', { name: 'allowCredits', defaultValue: bot?.allowCredits === true ? 'allow' : bot?.allowCredits === false ? 'deny' : '' },
+                  option('', t('跟随连接（{policy}）', { policy: connection.allowCredits ? t('同意') : t('不同意') })),
+                  option('allow', t('同意')), option('deny', t('不同意')))),
+              connection?.agentId === 'workbuddy-ai' && h('p', { className: 'dshc-dialog-note' },
+                t('同意后该 Bot 的所有会话会自动允许消耗积分的技能与生成工具；不同意则自动拒绝，均不会弹出确认卡片。')),
               !connections.length && openCli && h('button', { type: 'button', className: 'dshc-text-btn', onClick: openCli }, t('前往 CLI 连接'))),
           h('div', { className: 'dshc-profile-grid' },
             h('label', null, t('昵称'), h('input', { maxLength: 40, value: nickname, onChange: e => setNickname(e.target.value), placeholder: t('例如小审') })),
@@ -2403,10 +2424,13 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
               h('div', { className: 'dshc-profile-hero' },
                 h(BotAvatar, { bot: { kind: 'cli', agentId: connection.agentId, modelName: type?.name }, size: 40 }),
                 h('div', { className: 'dshc-row-copy' }, h('strong', null, connection.name),
-                  h('small', null, [type?.name, connection.timeoutMinutes + t(' 分钟'), connection.model].filter(Boolean).join(' · '))),
+                  h('small', null, [type?.name, connection.timeoutMinutes + t(' 分钟'), connection.model,
+                    connection.agentId === 'workbuddy-ai' && (connection.allowCredits ? t('可消耗积分') : t('不可消耗积分'))].filter(Boolean).join(' · '))),
                 h('button', { type: 'button', className: 'dshc-btn', disabled: busy, onClick: () => check(connection.id) }, t('检测')),
                 h('button', { type: 'button', className: 'dshc-btn', disabled: busy, onClick: () => start(connection) }, t('编辑'))),
-              h('small', null, connection.executable || t('通过 PATH 查找 ') + (type?.bin || connection.agentId)),
+              h('small', null, connection.executable || (type?.detect
+                ? t('自动探测安装目录')
+                : t('通过 PATH 查找 ') + (type?.bin || connection.agentId))),
               createBot && h('div', { className: 'dshc-cli-links' },
                 h('small', null, t('已绑定 {count} 个 Bot', { count: linked.length })),
                 ...linked.map(bot => h('button', { key: bot.id, type: 'button', className: 'dshc-text-btn',
@@ -2422,9 +2446,16 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
               h('label', null, 'CLI', h('select', { value: agentId, disabled: Boolean(editor.id || focusAgent), onChange: e => setAgent(e.target.value) },
                 ...cliAgents.map(item => option(item.id, item.name)))),
               h('label', null, t('连接名称'), h('input', { name: 'name', defaultValue: editor.name, maxLength: 60, placeholder: agent?.name })),
-              h('label', null, t('可执行文件路径（可选）'), h('input', { name: 'executable', defaultValue: editor.executable, placeholder: t('留空，从 PATH 查找 ') + (agent?.bin || '') })),
+              h('label', null, t('可执行文件路径（可选）'), h('input', { name: 'executable', defaultValue: editor.executable, placeholder: agent?.detect
+                ? t('留空，自动探测 WorkBuddy AI 安装目录')
+                : t('留空，从 PATH 查找 ') + (agent?.bin || '') })),
               h('label', null, t('默认任务时限'), h('select', { name: 'timeoutMinutes', defaultValue: editor.timeoutMinutes || 30 },
                 ...[30, 60, 120].map(n => option(n, n + t(' 分钟'))))),
+              agentId === 'workbuddy-ai' && h('label', null, t('消耗积分'),
+                h('select', { name: 'allowCredits', defaultValue: editor.allowCredits ? 'allow' : 'deny' },
+                  option('deny', t('不同意')), option('allow', t('同意')))),
+              agentId === 'workbuddy-ai' && h('p', { className: 'dshc-dialog-note' },
+                t('同意后该连接下的 CLI Bot 会话会自动允许消耗积分的技能与生成工具；不同意则自动拒绝，均不会弹出确认卡片。')),
               agentId === 'codex' && h('label', null, t('Codex 模型（可选）'), h('input', { name: 'model', defaultValue: editor.model, maxLength: 160, placeholder: t('留空，使用 Codex 默认配置') })),
               h('p', { className: 'dshc-dialog-note' }, t('登录和工具权限由 CLI 自己管理。检测仅确认可执行文件可用。')),
               agent?.install && h('div', { className: 'dshc-install' }, h('small', null, t('安装参考')), h('code', null, agent.install)),

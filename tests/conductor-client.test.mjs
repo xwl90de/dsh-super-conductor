@@ -500,6 +500,16 @@ test('Kimi and Qwen use the intended reference portraits', (t) => {
   assert.deepEqual(crewCell(portrait('Qwen Code')), [3, 1])
 })
 
+test('WorkBuddy AI reuses the WorkBuddy portrait without duplicating it in the gallery', (t) => {
+  const ui = makeInteractionHarness({}, t)
+  const tree = ui.render()
+  const portrait = (name) => ui.descendants([ui.card(tree, name)])
+    .find((node) => node.type === 'img' && node.props.className === 'dshc-avatar-atlas')
+  assert.ok(ui.card(tree, 'WorkBuddy AI'))
+  assert.deepEqual(crewCell(portrait('WorkBuddy AI')), crewCell(portrait('WorkBuddy')))
+  assert.deepEqual(crewCell(portrait('WorkBuddy AI')), [1, 2])
+})
+
 test('OpenCode and Cursor use the requested swapped portraits', (t) => {
   const ui = makeInteractionHarness({}, t)
   const tree = ui.render()

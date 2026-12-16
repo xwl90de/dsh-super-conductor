@@ -520,6 +520,27 @@ test('Windows npm codex .cmd shim resolves to the native executable behind it', 
   }
 })
 
+test('availability detects the WorkBuddy AI bundled CLI from its install root', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'conductor-wb-ai-'))
+  const script = join(root, 'versions', '5.12.5', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy')
+  mkdirSync(dirname(script), { recursive: true })
+  writeFileSync(script, '#!/usr/bin/env node\n')
+  const previous = process.env.WORKBUDDY_AI_HOME
+  process.env.WORKBUDDY_AI_HOME = root
+  try {
+    const probeAgents = [{ id: 'workbuddy-ai', name: 'WorkBuddy AI', argv: ['workbuddy-ai', '-p'], stdin: true, detect: 'workbuddy-ai', install: 'install' }]
+    const subprocess = { async resolveExecutable() { throw new Error('must not consult PATH') } }
+    const handler = createConductorHandler({ connection, store: createRunStore(), probeAgents, getSubprocess: () => subprocess })
+    const response = await hit(handler, { url: '/conductor/availability', headers: { host: HOST } })
+    assert.equal(response.json.agents[0].status, 'available')
+    assert.ok(!JSON.stringify(response.json).includes(script), 'detected paths are not exposed')
+  } finally {
+    if (previous === undefined) delete process.env.WORKBUDDY_AI_HOME
+    else process.env.WORKBUDDY_AI_HOME = previous
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('availability reports unknown when the host resolver is absent or inconclusive', async () => {  const probeAgents = [{ id: 'codex', name: 'Codex', argv: ['codex'], install: 'install codex' }]
   for (const getSubprocess of [() => null, () => ({ resolveExecutable: async () => '' }), () => { throw new Error('host down') }]) {
     const handler = createConductorHandler({ connection, store: createRunStore(), probeAgents, getSubprocess })

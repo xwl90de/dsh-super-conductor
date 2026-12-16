@@ -1,12 +1,16 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -95,6 +99,26 @@ class BuildArgvTests(unittest.TestCase):
         with mock.patch.object(dispatch, "load_conf", return_value="gpt-5-codex"):
             argv = dispatch.build_argv("claude-code", dispatch.AGENTS["claude-code"], "hi")
         self.assertEqual(argv, ["claude", "-p", "--output-format", "text"])
+
+
+class WorkBuddyAiDetectionTests(unittest.TestCase):
+    def test_detects_bundled_cli_and_launches_it_with_node(self):
+        with tempfile.TemporaryDirectory() as root:
+            script = Path(root) / "versions" / "5.12.5" / "resources" / "app.asar.unpacked" / "cli" / "bin" / "codebuddy"
+            script.parent.mkdir(parents=True)
+            script.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+            env = {"WORKBUDDY_AI_HOME": root, "WORKBUDDY_RESOURCES_PATH": ""}
+            with mock.patch.dict(os.environ, env):
+                with mock.patch.object(dispatch, "load_conf", return_value=None):
+                    with mock.patch.object(dispatch, "find_workbuddy_ai_node", return_value="/usr/bin/node"):
+                        argv = dispatch.resolved_argv(dispatch.AGENTS["workbuddy-ai"], ["workbuddy-ai", "-p"])
+        self.assertEqual(argv, ["/usr/bin/node", str(script), "-p"])
+
+    def test_missing_install_reports_a_clear_error(self):
+        with mock.patch.object(dispatch, "load_conf", return_value=None):
+            with mock.patch.object(dispatch, "find_workbuddy_ai_cli", return_value=None):
+                with self.assertRaises(OSError):
+                    dispatch.resolved_argv(dispatch.AGENTS["workbuddy-ai"], ["workbuddy-ai", "-p"])
 
 
 class ResolvedArgvTests(unittest.TestCase):
@@ -300,6 +324,101 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(probes[0][0][1], "--version")
         self.assertEqual(probes[0][1].get("encoding"), "utf-8")
         self.assertEqual(probes[0][1].get("errors"), "replace")
+
+
+class WorkBuddyAiLoginTests(unittest.TestCase):
+    def test_parse_serve_banner(self):
+        banner = dispatch.parse_workbuddy_ai_serve_banner(
+            "  Endpoint    http://127.0.0.1:9689\n  Password    secret-pass\n"
+        )
+        self.assertEqual(banner, ("http://127.0.0.1:9689", "secret-pass"))
+        self.assertIsNone(dispatch.parse_workbuddy_ai_serve_banner("no banner here"))
+
+    def test_auth_state_accepts_encrypted_session(self):
+        root = tempfile.mkdtemp(prefix="wb-auth-")
+        try:
+            cli_home = Path(root) / ".dsh" / "conductor-workbuddy-ai-home"
+            if sys.platform == "darwin":
+                auth_dir = cli_home / "Library" / "Application Support" / "CodeBuddyExtension" / "Data" / "Public" / "auth"
+            elif os.name == "nt":
+                auth_dir = cli_home / "AppData" / "Local" / "CodeBuddyExtension" / "Data" / "Public" / "auth"
+            else:
+                auth_dir = cli_home / ".local" / "share" / "CodeBuddyExtension" / "Data" / "Public" / "auth"
+            auth_dir.mkdir(parents=True)
+            auth_file = auth_dir / "workbuddy-desktop-ai.info"
+            auth_file.write_text(json.dumps({
+                "account": {"uid": "user-1"},
+                "auth": {
+                    "accessToken": {"$wbEncrypted": 1, "envelope": "cipher"},
+                    "sessionState": "session-1",
+                },
+            }), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"USERPROFILE": root, "HOME": root}):
+                files, logged_in = dispatch.workbuddy_ai_auth_state()
+            self.assertEqual(len(files), 1)
+            self.assertTrue(logged_in)
+            auth_file.write_text(json.dumps({
+                "account": {"uid": "user-1"},
+                "auth": {"accessToken": {"$wbEncrypted": 1, "envelope": "cipher"}},
+            }), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"USERPROFILE": root, "HOME": root}):
+                _, logged_in = dispatch.workbuddy_ai_auth_state()
+            self.assertFalse(logged_in)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_login_triggers_account_login_and_waits_for_readable_token(self):
+        root = tempfile.mkdtemp(prefix="wb-login-")
+        try:
+            cli_home = Path(root) / ".dsh" / "conductor-workbuddy-ai-home"
+            if sys.platform == "darwin":
+                auth_dir = cli_home / "Library" / "Application Support" / "CodeBuddyExtension" / "Data" / "Public" / "auth"
+            elif os.name == "nt":
+                auth_dir = cli_home / "AppData" / "Local" / "CodeBuddyExtension" / "Data" / "Public" / "auth"
+            else:
+                auth_dir = cli_home / ".local" / "share" / "CodeBuddyExtension" / "Data" / "Public" / "auth"
+            auth_dir.mkdir(parents=True)
+            auth_file = auth_dir / "workbuddy-desktop-ai.info"
+            auth_file.write_text(json.dumps({"auth": {"accessToken": {"$wbEncrypted": 1, "envelope": "old"}}}), encoding="utf-8")
+            requests = []
+            class Handler(BaseHTTPRequestHandler):
+                def do_POST(self):
+                    length = int(self.headers.get("content-length", "0"))
+                    self.rfile.read(length)
+                    requests.append((self.path, self.headers.get("authorization")))
+                    auth_file.write_text(json.dumps({"auth": {"accessToken": "plain-token-from-login"}}), encoding="utf-8")
+                    body = json.dumps({"data": {"success": True, "authUrl": "https://www.workbuddy.ai/login?state=test"}}).encode()
+                    self.send_response(200)
+                    self.send_header("content-type", "application/json")
+                    self.send_header("content-length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                def log_message(self, *args):
+                    pass
+            server = HTTPServer(("127.0.0.1", 0), Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            port = server.server_address[1]
+            script = Path(root) / "fake_cli.py"
+            script.write_text(
+                "import sys, time\n"
+                f"print('  Endpoint    http://127.0.0.1:{port}', flush=True)\n"
+                "print('  Password    secret-pass', flush=True)\n"
+                "time.sleep(15)\n",
+                encoding="utf-8",
+            )
+            env = {"USERPROFILE": root, "HOME": root, "CONDUCTOR_WORKBUDDY_AI_LOGIN_NO_BROWSER": "1"}
+            try:
+                with mock.patch.dict(os.environ, env):
+                    with mock.patch.object(dispatch, "workbuddy_ai_prefix", return_value=[sys.executable, str(script)]):
+                        ok, error = dispatch.workbuddy_ai_login(dispatch.AGENTS["workbuddy-ai"], root, timeout_seconds=5)
+            finally:
+                server.shutdown()
+                server.server_close()
+            self.assertTrue(ok, error)
+            self.assertEqual(requests, [("/api/v1/auth/account/login", "Bearer secret-pass")])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == "__main__":

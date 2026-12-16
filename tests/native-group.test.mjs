@@ -506,3 +506,55 @@ test('model portraits and original numeric avatar selections survive a reload an
   assert.equal(bot.avatar, null)
   assert.equal(bot.portrait, 'deepseek')
 })
+
+test('WorkBuddy AI CLI connections and Bots persist and inherit the credit-spending policy', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'conductor-cli-credits-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const agents = new Map()
+  const runs = []
+  let native
+  const controller = () => ({
+    async create({ sessionId, cwd }) {
+      agents.set(sessionId, { session: { header: { cwd }, snapshotEvents: () => [] }, model: { select() {} }, inject() {}, followup() {} })
+      return { sessionId }
+    },
+    async rename() {}, async resolveAgent(id) { return { agent: agents.get(id) } },
+  })
+  const config = {
+    file: join(dir, 'groups.json'), controller,
+    catalog: async () => ({ models: [{ id: 'm', provider: 'p', name: 'Model' }] }),
+    cli: {
+      agents: [{ id: 'workbuddy-ai', name: 'WorkBuddy AI', bin: 'workbuddy-ai', detect: 'workbuddy-ai' },
+        { id: 'omp', name: 'Oh My Pi', bin: 'omp' }],
+      timeouts: [30, 60, 120],
+      async check() { return { status: 'available' } },
+      async run(input) { runs.push(input); return 'CLI 结果' },
+    },
+  }
+  native = createNativeGroups(config)
+  const { connection } = await native.command('cli-save', { agentId: 'workbuddy-ai', name: 'WB 连接', allowCredits: 'allow' })
+  assert.equal(connection.allowCredits, true)
+  const off = await native.command('cli-save', { agentId: 'workbuddy-ai', name: 'WB 默认' })
+  assert.equal(off.connection.allowCredits, false, 'credits default to denied')
+  const plain = await native.command('cli-save', { agentId: 'omp', name: 'OMP', allowCredits: 'allow' })
+  assert.equal('allowCredits' in plain.connection, false, 'other CLIs ignore the credits policy')
+  await native.command('bot', { provider: 'p', model: 'm', nickname: '主管' })
+  const bot = (await native.command('bot', { kind: 'cli', connectionId: connection.id, nickname: '生图鱼' })).bot
+  assert.equal(bot.allowCredits, undefined, 'Bot inherits the connection policy by default')
+  const { sessionId } = await native.command('direct', { id: bot.id })
+  const send = async key => {
+    const messages = [{ id: key, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '画一只猫' }] }]
+    for await (const _ of native.stream({ sessionId, messages, signal: AbortSignal.timeout(2000) }, () => {})) { /* drain */ }
+  }
+  await send('c1')
+  assert.equal(runs[0].connection.allowCredits, true, 'inherits the connection policy')
+  await native.command('bot', { kind: 'cli', connectionId: connection.id, id: bot.id, nickname: '生图鱼', allowCredits: 'deny' })
+  await send('c2')
+  assert.equal(runs[1].connection.allowCredits, false, 'Bot override wins over the connection')
+  native = createNativeGroups(config)
+  const reopened = (await native.command('list')).bots.find(item => item.id === bot.id)
+  assert.equal(reopened.allowCredits, false, 'Bot override survives a reload')
+  await native.command('bot', { kind: 'cli', connectionId: connection.id, id: bot.id, nickname: '生图鱼', allowCredits: '' })
+  await send('c3')
+  assert.equal(runs[2].connection.allowCredits, true, 'clearing the override inherits the connection again')
+})

@@ -48,6 +48,359 @@ export function createDispatcher(config) {
       || runtime?.cwd?.() || '.'
   }
 
+  const WORKBUDDY_AI_BIN = 'workbuddy-ai'
+  const WORKBUDDY_AI_CLI_PARTS = ['resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy']
+  const WORKBUDDY_AI_CLI_MAC_PARTS = ['Resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy']
+
+  function fileExists(candidate) {
+    try { return fs.statSync(candidate).isFile() } catch { return false }
+  }
+
+  /**
+   * Locate the CLI bundled with the WorkBuddy AI (international) desktop app.
+   * The app installs under a versioned directory; prefer the version recorded by
+   * the running app, then the newest installed version. Override with
+   * CONDUCTOR_WORKBUDDY_AI_CLI when the app lives somewhere unusual.
+   */
+  function findWorkBuddyAiCli(env = runtime?.env, platform = runtime?.platform || process?.platform) {
+    if (!fs || !path) return null
+    const { join, dirname } = path
+    const cliAt = (root) => {
+      for (const parts of [WORKBUDDY_AI_CLI_PARTS, WORKBUDDY_AI_CLI_MAC_PARTS]) {
+        const candidate = join(root, ...parts)
+        if (fileExists(candidate)) return candidate
+      }
+      return null
+    }
+    const fromVersioned = (root) => {
+      const direct = cliAt(root)
+      if (direct) return direct
+      const versions = join(root, 'versions')
+      let names
+      try {
+        names = fs.readdirSync(versions, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+      } catch { return null }
+      if (!names.length) return null
+      const preferred = []
+      const configDir = env?.WORKBUDDY_CONFIG_DIR?.trim()
+      if (configDir) {
+        try {
+          const version = JSON.parse(fs.readFileSync(join(configDir, 'last-launch.json'), 'utf8'))?.version
+          if (typeof version === 'string' && names.includes(version)) preferred.push(version)
+        } catch { /* ignore */ }
+      }
+      const sorted = names.slice().sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      for (const name of [...new Set([...preferred, ...sorted])]) {
+        const candidate = cliAt(join(versions, name))
+        if (candidate) return candidate
+      }
+      return null
+    }
+    const override = env?.CONDUCTOR_WORKBUDDY_AI_CLI?.trim()
+    if (override && fileExists(override)) return override
+    const homeRoot = env?.WORKBUDDY_AI_HOME?.trim()
+    if (homeRoot) {
+      const candidate = fromVersioned(homeRoot)
+      if (candidate) return candidate
+    }
+    const resources = env?.WORKBUDDY_RESOURCES_PATH?.trim()
+    if (resources) {
+      const candidate = cliAt(dirname(resources)) || cliAt(resources)
+      if (candidate) return candidate
+    }
+    const roots = []
+    const add = (root) => { if (root && !roots.includes(root)) roots.push(root) }
+    const local = env?.LOCALAPPDATA?.trim()
+    if (local) {
+      add(join(local, 'Programs', 'WorkBuddyAI'))
+      add(join(local, 'WorkBuddyAI'))
+      add(join(local, 'Programs', 'WorkBuddy AI'))
+    }
+    for (const base of [env?.ProgramFiles?.trim(), env?.['ProgramFiles(x86)']?.trim()]) {
+      if (base) add(join(base, 'WorkBuddyAI'))
+    }
+    if (platform === 'win32') {
+      for (let code = 65; code <= 90; code++) add(`${String.fromCharCode(code)}:\\WorkBuddyAI`)
+    } else if (platform === 'darwin') {
+      add('/Applications/WorkBuddy AI.app/Contents')
+    } else {
+      add('/opt/WorkBuddyAI')
+      const home = env?.HOME?.trim()
+      if (home) add(join(home, '.local', 'share', 'WorkBuddyAI'))
+    }
+    for (const root of roots) {
+      const candidate = fromVersioned(root)
+      if (candidate) return candidate
+    }
+    return null
+  }
+
+  /** Node runtime used to launch the WorkBuddy AI CLI script. */
+  function workBuddyAiNode(env = runtime?.env) {
+    if (!fs || !path) return null
+    const { join } = path
+    const platform = runtime?.platform || process?.platform
+    const home = env?.USERPROFILE?.trim() || env?.HOME?.trim()
+    const relative = platform === 'win32' ? ['node.exe'] : ['bin', 'node']
+    if (home) {
+      const versions = join(home, '.workbuddy-ai', 'binaries', 'node', 'versions')
+      const names = []
+      try { names.push(fs.readFileSync(join(versions, 'current'), 'utf8').trim()) } catch { /* ignore */ }
+      try {
+        names.push(...fs.readdirSync(versions, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory()).map((entry) => entry.name))
+      } catch { /* ignore */ }
+      for (const name of names) {
+        if (!name) continue
+        const candidate = join(versions, name, ...relative)
+        if (fileExists(candidate)) return candidate
+      }
+    }
+    return runtime?.execPath || 'node'
+  }
+
+  /** Resolve [node, cli-script] (or a direct executable) for the WorkBuddy AI agent. */
+  function workBuddyAiPrefix(requested) {
+    if (!fs) return null
+    const candidate = typeof requested === 'string' ? requested.trim() : ''
+    let script = ''
+    if (candidate && candidate !== WORKBUDDY_AI_BIN) {
+      if (!fileExists(candidate)) return null
+      script = candidate
+    } else {
+      script = findWorkBuddyAiCli() || ''
+    }
+    if (!script) return null
+    if (/\.exe$/i.test(script)) return [script]
+    const node = workBuddyAiNode()
+    return node ? [node, script] : null
+  }
+
+  /**
+   * Dedicated home for the bundled CLI's auth store. The desktop app rewrites
+   * the shared auth file with an at-rest encrypted envelope the standalone CLI
+   * cannot decrypt, so the CLI keeps its own plaintext login under this dir
+   * while CODEBUDDY_CONFIG_DIR still points at the real ~/.codebuddy.
+   */
+  function workBuddyAiCliHome(env = runtime?.env) {
+    if (!path) return null
+    const home = env?.USERPROFILE?.trim() || env?.HOME?.trim() || os?.homedir?.()
+    return home ? path.join(home, '.dsh', 'conductor-workbuddy-ai-home') : null
+  }
+
+  function workBuddyAiSpawnEnv(agent) {
+    const env = { ...(agent?.env || {}) }
+    const cliHome = workBuddyAiCliHome()
+    if (!cliHome) return env
+    try { fs?.mkdirSync?.(cliHome, { recursive: true }) } catch { /* ignore */ }
+    const platform = runtime?.platform || process?.platform
+    if (platform === 'win32') env.USERPROFILE = cliHome
+    else env.HOME = cliHome
+    const realHome = runtime?.env?.USERPROFILE?.trim() || runtime?.env?.HOME?.trim() || os?.homedir?.()
+    const realConfig = realHome ? path.join(realHome, '.codebuddy') : ''
+    let hasRealConfig = false
+    try { hasRealConfig = !!realConfig && !!fs?.existsSync?.(realConfig) } catch { /* ignore */ }
+    if (hasRealConfig && !env.CODEBUDDY_CONFIG_DIR && !runtime?.env?.CODEBUDDY_CONFIG_DIR) {
+      env.CODEBUDDY_CONFIG_DIR = realConfig
+    }
+    return env
+  }
+
+  function agentSpawnEnv(agent) {
+    if (agent?.detect === 'workbuddy-ai') return { env: workBuddyAiSpawnEnv(agent) }
+    return agent?.env ? { env: { ...agent.env } } : {}
+  }
+
+  const http = runtime?.getBuiltinModule?.('node:http')
+  const childProcess = runtime?.getBuiltinModule?.('node:child_process')
+  const os = runtime?.getBuiltinModule?.('node:os')
+  const WORKBUDDY_AI_LOGIN_TIMEOUT_MS = 180_000
+
+  function delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
+  function requestJson(url, { method = 'GET', headers = {}, body, timeoutMs = 15_000 } = {}) {
+    if (!http) return Promise.reject(new Error('HTTP 模块不可用'))
+    return new Promise((resolve, reject) => {
+      let parsed
+      try { parsed = new URL(url) } catch (error) { reject(error); return }
+      const payload = body === undefined ? undefined : Buffer.from(body, 'utf8')
+      const req = http.request({
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: parsed.pathname + parsed.search,
+        method,
+        headers: {
+          ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}),
+          ...headers,
+        },
+      }, (res) => {
+        let text = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk) => { text += chunk })
+        res.on('end', () => {
+          let json
+          try { json = text ? JSON.parse(text) : undefined } catch { /* ignore */ }
+          resolve({ status: res.statusCode, text, json })
+        })
+      })
+      req.on('error', reject)
+      req.setTimeout(timeoutMs, () => req.destroy(new Error('HTTP 请求超时')))
+      if (payload) req.write(payload)
+      req.end()
+    })
+  }
+
+  function parseWorkBuddyAiServeBanner(text) {
+    const clean = String(text || '').replace(/\x1b\[[0-9;]*m/g, '')
+    const endpoint = /Endpoint\s+(http:\/\/127\.0\.0\.1:\d+)/.exec(clean)
+    const password = /Password\s+(\S+)/.exec(clean)
+    return endpoint && password ? { endpoint: endpoint[1], password: password[1] } : null
+  }
+
+  function workBuddyAiAuthDir(env = runtime?.env, platform = runtime?.platform || process.platform) {
+    if (!path) return null
+    const home = workBuddyAiCliHome(env)
+    if (!home) return null
+    if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'CodeBuddyExtension', 'Data', 'Public', 'auth')
+    if (platform === 'win32') return path.join(home, 'AppData', 'Local', 'CodeBuddyExtension', 'Data', 'Public', 'auth')
+    return path.join(home, '.local', 'share', 'CodeBuddyExtension', 'Data', 'Public', 'auth')
+  }
+
+  function workBuddyAiAuthState(env) {
+    const dir = workBuddyAiAuthDir(env)
+    if (!dir || !fs) return { files: [], readableToken: false, loggedIn: false }
+    let names = []
+    try { names = fs.readdirSync(dir).filter((name) => name.endsWith('.info')) } catch { return { files: [], readableToken: false, loggedIn: false } }
+    const files = []
+    let readableToken = false
+    let loggedIn = false
+    for (const name of names) {
+      const file = path.join(dir, name)
+      try {
+        const stat = fs.statSync(file)
+        files.push(`${file}:${stat.mtimeMs}:${stat.size}`)
+        if (!loggedIn) {
+          try {
+            const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+            const token = data?.auth?.accessToken
+            const sessionState = data?.auth?.sessionState
+            const uid = data?.account?.uid
+            if (typeof token === 'string' && token.trim() !== '') {
+              readableToken = true
+              loggedIn = true
+            } else if (typeof sessionState === 'string' && sessionState.trim() !== '' && typeof uid === 'string' && uid.trim() !== '') {
+              // Tokens may stay at-rest encrypted ("$wbEncrypted") for the
+              // desktop app; a fresh sessionState + account uid still proves
+              // the login went through.
+              loggedIn = true
+            }
+          } catch { /* ignore */ }
+        }
+      } catch { /* ignore */ }
+    }
+    return { files, readableToken, loggedIn }
+  }
+
+  function openWorkBuddyAiLoginUrl(url, platform = runtime?.platform || process.platform) {
+    if (runtime?.env?.CONDUCTOR_WORKBUDDY_AI_LOGIN_NO_BROWSER === '1') return false
+    if (!childProcess?.spawn || typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false
+    try {
+      let command
+      let args
+      if (platform === 'win32') { command = 'rundll32'; args = ['url,OpenURL', url] }
+      else if (platform === 'darwin') { command = 'open'; args = [url] }
+      else { command = 'xdg-open'; args = [url] }
+      const child = childProcess.spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true })
+      child.unref?.()
+      return true
+    } catch { return false }
+  }
+
+  let activeWorkBuddyAiLogin = null
+
+  async function runWorkBuddyAiLogin(agent, subprocess, { cwd, connection } = {}) {
+    if (!subprocess || typeof subprocess.spawn !== 'function') {
+      return { ok: false, error: '宿主 subprocess 服务不可用' }
+    }
+    let baseArgv
+    try {
+      baseArgv = await resolveArgv0(subprocess, agent, [connection?.executable || agent.argv[0]])
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+    const argv = [...baseArgv, '--serve', '--port', '0', '--host', '127.0.0.1']
+    const before = workBuddyAiAuthState()
+    let child
+    try {
+      child = subprocess.spawn({
+        argv,
+        cwd,
+        ...agentSpawnEnv(agent),
+        stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
+        graceMs: 5000,
+      })
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+    try { child.stdin?.end?.() } catch { /* ignore */ }
+    let output = ''
+    let stderrText = ''
+    let exited = false
+    child.stdout?.setEncoding?.('utf8')
+    child.stderr?.setEncoding?.('utf8')
+    const onStdout = (chunk) => { output += typeof chunk === 'string' ? chunk : String(chunk) }
+    const onStderr = (chunk) => { stderrText += typeof chunk === 'string' ? chunk : String(chunk) }
+    child.stdout?.on?.('data', onStdout)
+    child.stderr?.on?.('data', onStderr)
+    Promise.resolve(child.done).then(() => { exited = true }, () => { exited = true })
+    try {
+      let banner = null
+      const deadline = Date.now() + 20_000
+      while (Date.now() < deadline) {
+        banner = parseWorkBuddyAiServeBanner(output)
+        if (banner || exited) break
+        await delay(100)
+      }
+      if (!banner) {
+        return { ok: false, error: `登录服务启动失败：${errorDetail(stderrText || output || '(无输出)')}` }
+      }
+      const headers = { 'x-codebuddy-request': '1', authorization: `Bearer ${banner.password}` }
+      const loginRes = await requestJson(`${banner.endpoint}/api/v1/auth/account/login`, { method: 'POST', headers, body: '{}' })
+      const authUrl = loginRes.json?.data?.authUrl || loginRes.json?.authUrl
+      if (loginRes.status < 200 || loginRes.status >= 300 || typeof authUrl !== 'string' || !authUrl) {
+        return { ok: false, error: `登录请求失败（HTTP ${loginRes.status}）：${errorDetail(loginRes.text)}` }
+      }
+      openWorkBuddyAiLoginUrl(authUrl)
+      const loginDeadline = Date.now() + WORKBUDDY_AI_LOGIN_TIMEOUT_MS
+      while (Date.now() < loginDeadline) {
+        await delay(1000)
+        const state = workBuddyAiAuthState()
+        if (state.loggedIn && state.files.join('|') !== before.files.join('|')) {
+          await delay(500)
+          return { ok: true }
+        }
+      }
+      return { ok: false, error: '已打开浏览器等待登录，但超时未完成；请完成登录后重试。' }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    } finally {
+      child.stdout?.off?.('data', onStdout)
+      child.stderr?.off?.('data', onStderr)
+      try { child.terminate?.() } catch { /* ignore */ }
+    }
+  }
+
+  function workBuddyAiLogin(agent, subprocess, options) {
+    if (!activeWorkBuddyAiLogin) {
+      activeWorkBuddyAiLogin = runWorkBuddyAiLogin(agent, subprocess, options)
+        .finally(() => { activeWorkBuddyAiLogin = null })
+    }
+    return activeWorkBuddyAiLogin
+  }
+
   /**
    * Template argv for one agent. Codex reads its model from a shared
    * ~/.codex/config.toml, which may name a model the current account cannot use;
@@ -132,6 +485,13 @@ export function createDispatcher(config) {
   }
 
   async function resolveArgv0(subprocess, agent, argv, platform = runtime?.platform) {
+    if (agent.detect === 'workbuddy-ai') {
+      const prefix = workBuddyAiPrefix(argv[0])
+      if (!prefix) {
+        throw new Error(`${agent.name} 未检测到 WorkBuddy AI 安装目录。请先安装并运行 WorkBuddy AI 桌面版（国际版），或设置 CONDUCTOR_WORKBUDDY_AI_CLI 指向其 cli/bin/codebuddy。`)
+      }
+      return [...prefix, ...argv.slice(1)]
+    }
     if (typeof subprocess.resolveExecutable !== 'function') return argv
     let executable
     try {
@@ -159,6 +519,10 @@ export function createDispatcher(config) {
       command: agent.argv[0], install: agent.install,
     }
     if (!subprocess || typeof subprocess.resolveExecutable !== 'function') return result
+    if (agent.detect === 'workbuddy-ai') {
+      result.status = workBuddyAiPrefix(agent.argv[0]) ? 'available' : 'missing'
+      return result
+    }
     let timer
     try {
       const resolution = Promise.resolve().then(() => subprocess.resolveExecutable(agent.argv[0]))
@@ -200,7 +564,7 @@ export function createDispatcher(config) {
   }
 
   // Only publish status and tool labels. Raw events may contain private reasoning or file contents.
-  function cliEvents(agent, progress, append) {
+  function cliEvents(agent, progress, append, hooks = {}) {
     let buffer = ''
     let last
     const report = label => {
@@ -209,12 +573,17 @@ export function createDispatcher(config) {
     }
     function consume(event) {
       const { type, item } = event
+      if (type === 'control_request') {
+        hooks.onControl?.(event)
+        return
+      }
       const id = agent === 'codex' ? (type === 'thread.started' && event.thread_id) : event.session_id
       if (typeof id === 'string' && /^[a-zA-Z0-9][\w-]{0,127}$/.test(id)) stream.id = id
       if (type === 'turn.started' || type === 'system' && event.subtype === 'init') report('思考中')
       if (type === 'turn.failed' || type === 'result' && event.is_error) {
         stream.error = errorDetail(String(event.error?.message || event.result || 'CLI 执行失败'))
       } else if (type === 'result' && typeof event.result === 'string') append(event.result)
+      if (type === 'result') hooks.onResult?.(event)
       if (type === 'item.completed' && item?.type === 'agent_message') {
         if (item.phase === 'commentary') report('处理中')
         else if (typeof item.text === 'string') append(item.text)
@@ -255,6 +624,56 @@ export function createDispatcher(config) {
       },
     }
     return stream
+  }
+
+  /** Tools whose approval request always means spending credits. */
+  const WORKBUDDY_AI_CREDIT_TOOLS = ['ImageGen', 'VideoGen', 'AudioTranscribe']
+
+  /**
+   * Whether a WorkBuddy AI `can_use_tool` request is a credit-spending
+   * approval: bundled Skill approval rules and the mandatory media-generation
+   * targets (DeferExecuteTool wraps the actual target tool name).
+   */
+  function isCreditApprovalRequest(request) {
+    const name = String(request?.tool_name || '')
+    if (name === 'Skill' || WORKBUDDY_AI_CREDIT_TOOLS.includes(name)) return true
+    if (name === 'DeferExecuteTool') {
+      const inner = String(request?.input?.toolName || '')
+      return inner === 'Skill' || WORKBUDDY_AI_CREDIT_TOOLS.includes(inner)
+    }
+    return false
+  }
+
+  function writeStreamJsonLine(child, payload) {
+    try { child?.stdin?.write?.(JSON.stringify(payload) + '\n') } catch { /* ignore */ }
+  }
+
+  /**
+   * Answer a WorkBuddy AI stream-json control request without any UI card.
+   * Credit-spending approvals follow the connection/Bot policy; every other
+   * request is denied with an explanation so the model can adapt and the CLI
+   * never waits forever for a reply.
+   */
+  function answerWorkBuddyAiControl(child, event, allowCredits) {
+    const requestId = event?.request_id
+    const request = event?.request
+    if (typeof requestId !== 'string' || !request || typeof request !== 'object') return
+    if (request.subtype !== 'can_use_tool') {
+      writeStreamJsonLine(child, {
+        type: 'control_response',
+        response: { subtype: 'error', request_id: requestId, error: `CLI Bot 不支持的控制请求：${String(request.subtype || 'unknown')}` },
+      })
+      return
+    }
+    const response = isCreditApprovalRequest(request)
+      ? (allowCredits
+          ? { allowed: true, reason: '该 CLI Bot 已开启消耗积分授权，自动同意本次操作。' }
+          : { allowed: false, reason: '该 CLI Bot 未开启消耗积分授权，已自动拒绝本次消耗积分的操作。' })
+      : { allowed: false, reason: '当前是无人值守的 CLI Bot 会话，无法弹出交互确认；请改用无需授权的工具，或直接说明需要用户授权。' }
+    writeStreamJsonLine(child, {
+      type: 'control_response',
+      response: { subtype: 'success', request_id: requestId, response },
+    })
   }
 
   function renderPlan({ agent, task, cwd, argv, timeoutMinutes }) {
@@ -302,7 +721,7 @@ export function createDispatcher(config) {
         kind: args?.dryRun === true ? 'read' : 'execute',
         rawInput: args,
       }),
-      async execute(args, exec, { connection, cwd: workingDirectory, sessionId, onSession, progress } = {}) {
+      async execute(args, exec, { connection, cwd: workingDirectory, sessionId, onSession, progress, loginAttempted = false } = {}) {
         if (typeof args?.task !== 'string' || args.task.trim() === '') {
           throw new Error('conductor_dispatch 需要非空 "task"。')
         }
@@ -315,12 +734,20 @@ export function createDispatcher(config) {
           throw new Error(`未知 agent "${args.agent}"；可用：${AGENTS.map((e) => e.id).join(', ')}`)
         }
         let argv = buildArgv(agent, args.task, connection ? { [agent.modelEnv]: connection.model } : undefined)
-        const structured = connection && ['codex', 'claude-code'].includes(agent.id)
+        // WorkBuddy AI only reports credit-spending approvals over a
+        // bidirectional stream-json control channel. Connections that were not
+        // granted credits keep the plain `-p` path, where the CLI auto-denies.
+        const allowCredits = connection?.allowCredits === true
+        const streamJson = Boolean(connection && agent.detect === 'workbuddy-ai' && allowCredits)
+        if (streamJson) {
+          argv = ['workbuddy-ai', '-p', '--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose']
+        }
+        const structured = connection && (['codex', 'claude-code'].includes(agent.id) || streamJson)
         if (structured) {
           if (agent.id === 'codex') {
             if (sessionId) argv.splice(2, 0, 'resume')
             argv.splice(-1, 0, '--json', ...(sessionId ? [sessionId] : []))
-          } else {
+          } else if (agent.id === 'claude-code') {
             argv = ['claude', '-p', '--verbose', '--output-format', 'stream-json']
             if (sessionId) argv.push('--resume', sessionId)
           }
@@ -332,7 +759,7 @@ export function createDispatcher(config) {
         if (args.dryRun === true) {
           const subprocess = ctx.get('subprocess')
           let previewArgv = argv
-          if (subprocess && typeof subprocess.resolveExecutable === 'function') {
+          if (agent.detect || (subprocess && typeof subprocess.resolveExecutable === 'function')) {
             try {
               previewArgv = await resolveArgv0(subprocess, agent, argv)
             } catch { /* preview keeps the template argv; real dispatch reports the install hint */ }
@@ -372,7 +799,8 @@ export function createDispatcher(config) {
           child = subprocess.spawn({
             argv: spawnArgv,
             cwd,
-            stdio: { stdin: agent.stdin ? { data: args.task } : 'pipe', stdout: 'pipe', stderr: 'pipe' },
+            ...agentSpawnEnv(agent),
+            stdio: { stdin: agent.stdin && !streamJson ? { data: args.task } : 'pipe', stdout: 'pipe', stderr: 'pipe' },
             graceMs: 15000,
           })
         } catch (error) {
@@ -403,7 +831,18 @@ export function createDispatcher(config) {
           tail = (tail + text).slice(-OUTPUT_TAIL_CHARS)
           store?.noteOutput(run.id, 'stdout', text)
         }
-        const events = structured && cliEvents(agent.id, progress, append)
+        const events = structured && cliEvents(agent.id, progress, append, streamJson
+          ? {
+              onControl: (event) => answerWorkBuddyAiControl(child, event, allowCredits),
+              onResult: () => {
+                // Ending stdin lets the CLI finish its print-mode session; a
+                // process that lingers after its result is terminated shortly.
+                try { child.stdin?.end?.() } catch { /* ignore */ }
+                const timer = setTimeout(() => { try { child.terminate?.() } catch { /* ignore */ } }, 5000)
+                timer?.unref?.()
+              },
+            }
+          : undefined)
         child.stdout?.on('data', events ? events.write : append)
         child.stderr?.setEncoding?.('utf8')
         child.stderr?.on('data', (chunk) => {
@@ -417,7 +856,14 @@ export function createDispatcher(config) {
           errTail = (errTail + text).slice(-STDERR_TAIL_CHARS)
           store?.noteOutput(run.id, 'stderr', text)
         })
-        try { child.stdin?.end() } catch { /* 忽略 */ }
+        if (streamJson) {
+          // The CLI waits for an initialize control request before it accepts
+          // stream-json user messages; tool approvals then arrive on stdout.
+          writeStreamJsonLine(child, { type: 'control_request', request_id: 'init_1', request: { subtype: 'initialize' } })
+          writeStreamJsonLine(child, { type: 'user', message: { role: 'user', content: [{ type: 'text', text: args.task }] } })
+        } else {
+          try { child.stdin?.end() } catch { /* 忽略 */ }
+        }
         // Tear down the whole process tree on cancel or when the time limit expires
         // so a hung agent CLI cannot outlive the tool call.
         const kill = () => { try { child.terminate?.() } catch { /* 忽略 */ } }
@@ -454,6 +900,25 @@ export function createDispatcher(config) {
             const message = `${agent.name} 退出码 ${outcome.exitCode}：${errorDetail(detail)}`
             store?.finish(run.id, 'failed', { exitCode: outcome.exitCode, error: message })
             throw new Error(message)
+          }
+          // Some bundled CLIs report authentication failures on stderr but still exit 0.
+          if (total === 0) {
+            const stderrText = formatStderr(errHead, errTail, errTotal).trim()
+            if (/Authentication required/i.test(stderrText)) {
+              if (agent.detect === 'workbuddy-ai' && !loginAttempted) {
+                store?.finish(run.id, 'failed', { error: `${agent.name} 需要登录，已触发浏览器登录` })
+                const login = await workBuddyAiLogin(agent, subprocess, { cwd, connection })
+                if (login.ok) {
+                  return this.execute(args, exec, { connection, cwd: workingDirectory, sessionId, onSession, progress, loginAttempted: true })
+                }
+                const message = `${agent.name} 尚未登录，自动登录未完成：${login.error}`
+                store?.finish(run.id, 'failed', { error: message })
+                throw new Error(message)
+              }
+              const message = `${agent.name} 尚未登录：请先运行内置 CLI 并执行 /login 完成一次登录。`
+              store?.finish(run.id, 'failed', { error: message })
+              throw new Error(message)
+            }
           }
           if (events) {
             if (events.error) throw Error(events.error)

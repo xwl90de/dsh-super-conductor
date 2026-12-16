@@ -719,11 +719,11 @@ export function apply(ctx) {
   const native = createNativeGroups({
     file: join(dirname(groupsPath()), 'conductor-native.json'), controller: getController, catalog: getCatalog, legacy: groups,
     cli: {
-      agents: AGENTS.map(({ id, name, argv, install }) => ({ id, name, bin: argv[0], install })),
+      agents: AGENTS.map(({ id, name, argv, install, detect }) => ({ id, name, bin: argv[0], install, detect: detect || undefined })),
       timeouts: DISPATCH_TIMEOUT_MINUTES,
       check(connection) {
         const agent = AGENTS.find(entry => entry.id === connection.agentId)
-        return probeAgentAvailability({ ...agent, argv: [connection.executable || agent.argv[0]] }, ctx.get('subprocess'))
+        return probeAgentAvailability({ ...agent, argv: connection.executable ? [connection.executable, ...agent.argv.slice(1)] : agent.argv }, ctx.get('subprocess'))
       },
       run({ connection, cwd, task, signal, sessionId, onSession, progress }) {
         if (!cwd) throw Error('无法确定 CLI Bot 的会话工作目录')

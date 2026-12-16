@@ -13,6 +13,7 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 ## What's new
 
+- **v0.8.6** — WorkBuddy AI (international) support: Commander detects the CLI bundled with the desktop app, opens the default browser for a one-time sign-in when needed, and keeps its CLI login isolated from the desktop app. CLI connections and Bots also gain a credit-spending policy (Allow / Deny): Allow lets every session of that Bot use credit-spending Skills and generation tools automatically, Deny rejects them automatically, and neither shows a confirmation card.
 - **v0.8.5** — Codex dispatch works in any directory: the task template now passes `--skip-git-repo-check`, so non-git or untrusted working directories no longer fail with an exit-code 1 error, including model overrides and resumed Bot sessions.
 - **v0.8.4** — Check for updates and install a verified GitHub release from Commander. DSH determines whether you need to reload the interface or restart.
 - **v0.8.3** — Codex and Claude Code Bots resume separate sessions in each chat, accept tasks over stdin and show live progress. Windows can now launch more npm-installed CLIs. All 12 CLI definitions share one configuration.
@@ -21,7 +22,7 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 ## Install in DSH
 
-**Upgrade to 0.8.5 or later** for CLI session continuity, DSH 0.2.2-rc.5 compatibility, Windows Codex detection, Codex dispatch in any working directory, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
+**Upgrade to 0.8.6 or later** for WorkBuddy AI support with automatic browser sign-in and the credit-spending policy, CLI session continuity, DSH 0.2.2-rc.5 compatibility, Windows Codex detection, Codex dispatch in any working directory, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
 
 1. In DSH, open **插件** (Plugins) → **已安装** (Installed) → **添加插件** (Add plugin).
 2. Enter `https://github.com/xwl90de/dsh-super-conductor` as the source and install it.
@@ -92,7 +93,7 @@ Codex and Claude Code keep a separate native session for each Bot in each group 
 
 Open **Fleet → Fleet activity** to see which CLIs DSH can find and follow runs started through `conductor_dispatch`. **Connect** and **Dispatch** open editable DSH drafts. Review the workspace and task before sending.
 
-The bundle supports Codex, Claude Code, TraeCode, OpenCode, Gemini CLI, Cursor CLI, Kimi CLI, Qwen Code, Copilot CLI, WorkBuddy, Grok CLI, and Oh My Pi (`omp`). Install and sign in to the tools you plan to use. Detecting an executable only confirms that DSH can find it. Runs use the target CLI account's quota. [Oh My Pi installation](https://github.com/can1357/oh-my-pi#install)
+The bundle supports Codex, Claude Code, TraeCode, OpenCode, Gemini CLI, Cursor CLI, Kimi CLI, Qwen Code, Copilot CLI, WorkBuddy, WorkBuddy AI, Grok CLI, and Oh My Pi (`omp`). Install and sign in to the tools you plan to use. Detecting an executable only confirms that DSH can find it. Runs use the target CLI account's quota. WorkBuddy AI automatically detects the CLI bundled with the installed WorkBuddy AI desktop app (international edition), so no PATH setup is needed; when that CLI needs a login, Commander opens the default browser for a one-time sign-in. [Oh My Pi installation](https://github.com/can1357/oh-my-pi#install)
 
 Each dispatch defaults to **30 minutes**. For a long task, choose **60** or **120 minutes** in the Dispatch dialog, or pass `timeoutMinutes: 60` or `timeoutMinutes: 120` directly to `conductor_dispatch`. If the task times out, the tool returns the error along with bounded excerpts of stdout and stderr already received.
 
