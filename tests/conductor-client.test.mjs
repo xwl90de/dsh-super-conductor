@@ -519,7 +519,7 @@ test('OpenCode and Cursor use the requested swapped portraits', (t) => {
   assert.deepEqual(crewCell(portrait('Cursor CLI')), [3, 0])
 })
 
-function commanderFixture() {
+function commanderFixture(extra = {}) {
   const rooms = [{ id: 'one', title: 'Review', members: [], attention: 'delivery' },
     { id: 'two', title: 'Draft', members: [] }]
   const connection = { id: 'saved', name: 'Local', agentId: 'oc', timeoutMinutes: 60 }
@@ -527,6 +527,7 @@ function commanderFixture() {
     bots: [{ id: 'one', nickname: '小审', modelName: 'Flash', provider: 'provider', model: 'flash' },
       { id: 'two', nickname: 'Writer', kind: 'cli', connectionId: connection.id, modelName: 'OpenCode' }],
     connections: [connection], cliAgents: [{ id: 'cx', name: 'Codex' }, { id: 'oc', name: 'OpenCode' }],
+    ...extra,
   }
   let slot, state, effects
   const react = {
@@ -824,4 +825,72 @@ test('creating a CLI Bot auto-reads the CLI models and reasoning levels', async 
   assert.ok(effortSelect, 'CLI reasoning select is rendered')
   assert.deepEqual(options(effortSelect), ['', 'low', 'high'])
   assert.equal(form().button('创建 Bot').props.disabled, false)
+})
+
+test('group creation lets a CLI Bot be appointed supervisor', () => {
+  const { dock, render } = commanderFixture()
+  dock().button('新建群聊或 Bot').props.onClick()
+  dock().button('创建群聊').props.onClick()
+  const form = render(dock().find(node => node.type?.name === 'CreateRoom'))
+  const members = form().find(node => node.type?.name === 'BotPicker')
+  assert.ok(members.props.bots.some(bot => bot.id === 'two' && bot.kind === 'cli'))
+  members.props.onPick('two')
+  form().find(node => node.type === 'form').props.onSubmit({ preventDefault() {} })
+  form().button('更换').props.onClick()
+  const leadPicker = form().find(node => node.type?.name === 'BotPicker')
+  assert.ok(leadPicker.props.bots.some(bot => bot.id === 'two' && bot.kind === 'cli'))
+  leadPicker.props.onPick('two')
+  assert.ok(form().find(node => (node.children || []).includes('CLI 主管会直接回复群消息，不经过模型派工。')))
+})
+
+test('group rows expose a delete button that confirms and calls room-delete', async t => {
+  const { dock } = commanderFixture()
+  const previousWindow = globalThis.window
+  let prompt = ''
+  globalThis.window = { ...(previousWindow || {}), confirm: message => { prompt = message; return true } }
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  })
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push({ path, body: init?.body ? JSON.parse(init.body) : null })
+    if (path === '/conductor/native/room-delete') return new Response(JSON.stringify({ ok: true, deleted: 'one' }))
+    if (path === '/conductor/native/navigation') {
+      return new Response(JSON.stringify({ rooms: [], directs: [], hiddenSessionIds: [], hiddenWorkspaceIds: [] }))
+    }
+    return new Response(JSON.stringify({ ok: true }))
+  })
+  const remove = dock().find(node => node.props['aria-label'] === '删除群聊 Review')
+  assert.ok(remove, 'room row renders a delete button')
+  await remove.props.onClick()
+  assert.match(prompt, /Review/)
+  const deletion = calls.find(call => call.path === '/conductor/native/room-delete')
+  assert.equal(deletion.body.roomId, 'one')
+})
+
+test('recently deleted groups appear in the group list and can be restored', async t => {
+  const { dock } = commanderFixture({
+    deletedRooms: [{ id: 'gone', title: 'Old group', deletedAt: 1, memberCount: 2, leadId: 'one' }],
+  })
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push({ path, body: init?.body ? JSON.parse(init.body) : null })
+    if (path === '/conductor/native/room-restore') {
+      return new Response(JSON.stringify({ ok: true, room: { id: 'gone', title: 'Old group', leadId: 'one', members: [] } }))
+    }
+    if (path === '/conductor/native/navigation') {
+      return new Response(JSON.stringify({ rooms: [{ id: 'gone', title: 'Old group', leadId: 'one', members: [] }],
+        directs: [], hiddenSessionIds: [], hiddenWorkspaceIds: [] }))
+    }
+    return new Response(JSON.stringify({ ok: true }))
+  })
+  const row = dock().find(node => node.props['data-deleted-room'] === 'gone')
+  assert.ok(row, 'deleted group row is rendered')
+  const restore = dock().find(node => node.props['aria-label'] === '恢复群聊 Old group')
+  assert.ok(restore, 'deleted group row exposes a restore button')
+  await restore.props.onClick()
+  const request = calls.find(call => call.path === '/conductor/native/room-restore')
+  assert.equal(request.body.roomId, 'gone')
+  assert.ok(calls.some(call => call.path === '/conductor/native/navigation'))
 })

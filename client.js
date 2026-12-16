@@ -152,7 +152,8 @@ window.__ModuleLoader__.load({
       "普通消息由这只 Bot 接手": "This Bot handles messages without a mention",
       "更换": "Change",
       "选主管": "Choose a supervisor",
-      "请先选入或创建一只模型 Bot 担任主管。": "Add or create a model Bot to serve as supervisor.",
+      "请先选入或创建一只 Bot 担任主管。": "Add or create a Bot to serve as supervisor.",
+      "CLI 主管会直接回复群消息，不经过模型派工。": "A CLI supervisor replies to group messages directly; model delegation is not available.",
       "群成员 · ": "Group members · ",
       "＋ 创建 Bot 并选入": "+ Create and add Bot",
       "升级后仍可在群详情查看旧消息和任务卡。": "Past messages and task cards remain available in group details after upgrading.",
@@ -180,6 +181,18 @@ window.__ModuleLoader__.load({
       "检测": "Check",
       "编辑": "Edit",
       "删除": "Delete",
+      "删除群聊": "Delete group",
+      "确定删除群聊「{title}」吗？可在「最近删除」中恢复。": "Delete group “{title}”? You can restore it from Recently deleted.",
+      "删除后群聊会移到「最近删除」，成员 Bot 会保留。": "Deleting moves the group chat to Recently deleted. Member Bots are kept.",
+      "最近删除": "Recently deleted",
+      "恢复群聊": "Restore group",
+      "恢复": "Restore",
+      "已删除 · {count} 位成员": "Deleted · {count} members",
+      "群聊已恢复": "Group restored",
+      "回收站里找不到这个群聊": "This group is not in Recently deleted.",
+      "群里的 Bot 已全部不可用，无法恢复群聊": "All Bots in this group are unavailable, so it cannot be restored.",
+      "这个群聊已经恢复": "This group is already restored.",
+      "群成员正在回复，请稍后删除群聊": "Group members are still replying. Delete the group after they finish.",
       "删除 Bot": "Delete Bot",
       "先删除或改绑已绑定的 Bot": "Delete or rebind the linked Bots first",
       "删除 CLI 连接「{name}」？": "Delete CLI connection “{name}”?",
@@ -406,8 +419,8 @@ window.__ModuleLoader__.load({
       "这条提问已结束或不属于本群": "This question has closed or belongs to another group.",
       "请选择有效选项": "Choose a valid option.",
       "请回答每一个问题": "Answer every question.",
-      "请选择模型 Bot 担任主管": "Choose a model Bot as the supervisor.",
       "打开 CLI 私聊前，请在 DSH 中配置一个可用的模型连接": "Set up an available model connection in DSH before opening a CLI Bot chat.",
+      "请在 DSH 中配置一个可用的模型连接后再建群": "Set up an available model connection in DSH before creating a group.",
       "请先为 Bot 绑定可用模型": "Bind an available model to this Bot first.",
       "会话无法打开": "Could not open the conversation.",
       "Bot 不存在": "Bot not found.",
@@ -537,6 +550,8 @@ window.__ModuleLoader__.load({
         'guide.delegate': '请主管分工',
         'guide.delegateHelp': '告诉主管任务和目标，等成员交回结果后，由主管汇总。',
         'guide.delegateSingle': '加入更多成员后，主管可以派工和汇总。',
+        'guide.collab': '成员协作',
+        'guide.delegateCli': 'CLI 主管会直接回复群消息；需要成员协作时请 @ 指定成员。',
         'guide.privacy': '群聊与私聊各自保留。',
         'guide.try': '填入示例',
         'guide.draft': '请为周报做一份审校清单。安排群成员分工，从结构和措辞两个角度给出建议，再汇总他们的结果。',
@@ -704,6 +719,8 @@ window.__ModuleLoader__.load({
         'guide.delegate': 'Delegate a task',
         'guide.delegateHelp': 'Give the supervisor a goal. It can assign work and summarize the replies.',
         'guide.delegateSingle': 'Invite more Bots so the supervisor can assign work and summarize the replies.',
+        'guide.collab': 'Member collaboration',
+        'guide.delegateCli': 'A CLI supervisor replies directly. Mention a member with @ when you need their help.',
         'guide.privacy': 'Group and direct chats keep separate histories.',
         'guide.try': 'Use an example',
         'guide.draft': 'Build a checklist for reviewing a weekly report. Delegate structure and word choice to the group members, then summarize their recommendations.',
@@ -1190,6 +1207,8 @@ button[aria-current="page"]:has([data-dshc-current-launcher]) {background-color:
 .dshc-dock-bot-row[data-current] [aria-current=page] {background:transparent}
 .dshc-dock-bot-row .dshc-directory-row {flex:1;min-width:0}
 .dshc-dock-bot-row>.dshc-text-btn {min-height:36px;padding-inline:6px;white-space:nowrap}
+.dshc-deleted-room .dshc-row-copy {padding:8px 9px}
+.dshc-deleted-room strong {color:var(--group-muted)}
 .dshc-dock-legacy {display:flex;justify-content:space-between;width:100%;margin-top:6px;padding:9px 8px;border-radius:0;border-top:1px solid var(--group-line);text-align:start}
 .dshc-fleet-filters {display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
 .dshc-fleet-filters button[aria-pressed=true] {color:var(--dsw-alias-label-info,#2c55d9);background:color-mix(in srgb,#6a8bff 13%,transparent)}
@@ -2322,7 +2341,7 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       const imported = legacy?.ids || []
       const roster = [...new Set([...imported, ...members, leadId].filter(Boolean))]
       const profiles = bots.filter(bot => roster.includes(bot.id))
-      const leadOptions = (legacy && (!profiles.length || roster.length < 8) ? bots : profiles).filter(bot => bot.kind !== 'cli')
+      const leadOptions = legacy && (!profiles.length || roster.length < 8) ? bots : profiles
       const lead = bots.find(bot => bot.id === leadId)
       const setPicked = id => {
         if (leadId === id) setLead('')
@@ -2367,7 +2386,8 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
                     h('button', { type: 'button', className: 'dshc-text-btn', onClick: () => setChangingLead(true) }, t('更换')))
                   : leadOptions.length
                     ? h(BotPicker, { bots: leadOptions, selected: leadId ? [leadId] : [], label: t('选主管'), searchable: true, onPick: chooseLead })
-                    : h('p', null, t('请先选入或创建一只模型 Bot 担任主管。'))),
+                    : h('p', null, t('请先选入或创建一只 Bot 担任主管。')),
+                lead?.kind === 'cli' && h('p', { className: 'dshc-dialog-note' }, t('CLI 主管会直接回复群消息，不经过模型派工。'))),
               h('section', { className: 'dshc-settings-block' }, h('h3', null, t('群成员 · ') + roster.length + ' / 8'),
                 ...profiles.filter(bot => bot.id !== leadId).map(bot => h('div', { className: 'dshc-profile-hero', key: bot.id },
                   h(BotAvatar, { bot, size: 26 }),
@@ -2731,6 +2751,13 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       const [confirming, setConfirming] = React.useState(null)
       const [leadId, setLead] = React.useState(null)
       const update = (action, fields) => run(action, { roomId: room.id, ...fields })
+      const removeRoom = async () => {
+        if (!window.confirm(t('确定删除群聊「{title}」吗？可在「最近删除」中恢复。', { title: room.title }))) return
+        if (!await update('room-delete', {})) return
+        const next = (await refreshNavigation().catch(() => readNavigation())).rooms[0]
+        if (next) await openNativeRoom(host, next.id).catch(() => {})
+        else host.get('layout').selectPanel(PANEL_ID)
+      }
       const member = room.members.find(m => m.id === selected)
       const suggestion = (room.suggestions || []).find(item => item.id === confirming)
       const suggestingBot = room.members.find(bot => bot.id === suggestion?.botId)
@@ -2779,10 +2806,12 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
               h('button', { className: 'dshc-btn' }, t('保存群名'))),
             h('section', { className: 'dshc-settings-block' }, h('h3', null, t('谁来回答')),
               h('small', null, t('没点名时由主管回答。')),
-              h(BotPicker, { bots: room.members.filter(bot => bot.kind !== 'cli'), selected: [leadId || room.leadId], label: t('选择新主管'), onPick: setLead }),
+              h(BotPicker, { bots: room.members, selected: [leadId || room.leadId], label: t('选择新主管'), onPick: setLead }),
               leadId && leadId !== room.leadId && h('button', { type: 'button', className: 'dshc-btn dshc-btn-primary', onClick: async () => {
                 if (await update('lead', { id: leadId })) setLead(null)
-              } }, t('更换主管'))),
+              } }, t('更换主管')),
+              room.members.find(bot => bot.id === (leadId || room.leadId))?.kind === 'cli' &&
+                h('small', null, t('CLI 主管会直接回复群消息，不经过模型派工。'))),
             h('form', { className: 'dshc-profile-form', onSubmit: e => {
               e.preventDefault(); update('project', { workspaceId: new FormData(e.currentTarget).get('workspaceId') })
             } }, h('label', null, t('关联工作区'), h('select', { name: 'workspaceId', key: room.workspaceId, defaultValue: room.workspaceId },
@@ -2790,6 +2819,10 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
               h('button', { className: 'dshc-btn' }, t('保存关联'))),
             h('button', { type: 'button', className: 'dshc-btn', onClick: () => setEditingRules(true) },
               room.workspaceId ? t('打开工作区项目规则') : t('编辑群规则')),
+            h('section', { className: 'dshc-settings-block' },
+              h('h3', null, t('删除群聊')),
+              h('small', null, t('删除后群聊会移到「最近删除」，成员 Bot 会保留。')),
+              h('button', { type: 'button', className: 'dshc-btn dshc-btn-danger', onClick: removeRoom }, t('删除群聊'))),
             ...(room.suggestions || []).map(item => h('div', { className: 'dshc-settings-block', key: item.id },
               h('h3', null, t('待确认的通用偏好')),
               h('p', null, item.rule),
@@ -2883,7 +2916,8 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
         })
         return draftPrompt(prompt)
       }
-      const member = room.members.find(item => item.id !== room.leadId)
+      const leadIsCli = room.members.find(item => item.id === room.leadId)?.kind === 'cli'
+      const member = leadIsCli ? null : room.members.find(item => item.id !== room.leadId)
       const shortcuts = [
         ...(member ? [[t('派工给 ') + (member.nickname || botLabel(member)),
           t('请主管把以下任务分配给「{name}」，收到回执后汇总。\n\n任务：', { name: botLabel(member) })]] : []),
@@ -3057,10 +3091,11 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       if (!room) return h(RoomHeader, { host, sessionId, showTitle: true })
       const lead = room.members.find(bot => bot.id === room.leadId)
       const hasTeam = room.members.length > 1
+      const cliLead = lead?.kind === 'cli'
       const rules = [
         ['↳', 'guide.ask', 'guide.askHelp'],
         ['@', 'guide.mention', 'guide.mentionHelp'],
-        ['⇄', 'guide.delegate', hasTeam ? 'guide.delegateHelp' : 'guide.delegateSingle'],
+        ['⇄', cliLead ? 'guide.collab' : 'guide.delegate', cliLead ? 'guide.delegateCli' : hasTeam ? 'guide.delegateHelp' : 'guide.delegateSingle'],
       ]
       const useExample = () => {
         try {
@@ -3210,6 +3245,7 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       tasks: 'M3 6l2 2 4-5M3 16l2 2 4-5M12 6h9M12 16h9',
       chat: 'M3 21V5h18v13H7zM7 9h10M7 13h6',
       edit: 'M4 16 17 3l4 4L8 20l-5 1Z M14 6l4 4',
+      trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
       down: 'M6 9l6 6 6-6',
     }
     function DockIcon({ name, size = 17 }) {
@@ -3296,6 +3332,7 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       const roomRows = (pendingOnly ? pending : rooms)
         .filter(room => matches(room.title, ...room.members.map(botLabel)))
         .map(value => ({ type: 'room', value }))
+      const deletedRooms = (data?.deletedRooms || []).filter(room => matches(room.title))
       const botRows = tab === 'rooms' && pendingOnly ? [] : bots
         .filter(bot => matches(botLabel(bot), bot.role, bot.model, bot.provider, bot.kind))
         .map(value => ({ type: 'bot', value }))
@@ -3328,6 +3365,22 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
         tabs.current?.children[next]?.focus()
       }
       const dismiss = () => { setDialog(null); setError('') }
+      const removeRoom = async room => {
+        if (!window.confirm(t('确定删除群聊「{title}」吗？可在「最近删除」中恢复。', { title: room.title }))) return
+        setError('')
+        if (!await run('room-delete', { roomId: room.id })) return
+        const next = (await refreshNavigation().catch(() => readNavigation())).rooms[0]
+        if (room.id !== sessionId) return
+        if (next) await openNativeRoom(host, next.id).catch(failure => setError(failure.message))
+        else host.get('layout').selectPanel(PANEL_ID)
+      }
+      const restoreRoom = async room => {
+        setError('')
+        const result = await run('room-restore', { roomId: room.id })
+        if (!result) return
+        await refreshNavigation().catch(() => {})
+        if (result.room) await openNativeRoom(host, result.room.id).catch(failure => setError(failure.message))
+      }
       const showCli = agentId => setDialog({ kind: 'cli', agentId })
       const editBot = bot => setDialog({ kind: 'bot', bot })
       const activate = async row => {
@@ -3393,7 +3446,11 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
           isBot && value.kind === 'cli' && h('span', { className: 'dshc-tag' }, 'CLI'),
           links && (links.length ? h('span', { className: 'dshc-linked' }) : h(DockIcon, { name: 'plus' })))
         return h('div', { key: type + value.id, className: 'dshc-dock-bot-row', 'data-current': selected || undefined },
-          button, tab === 'bots' && h('button', { type: 'button', className: 'dshc-text-btn',
+          button,
+          isRoom && h('button', { type: 'button', className: 'dshc-text-btn', title: t('删除群聊') + ' ' + label,
+            'aria-label': t('删除群聊') + ' ' + label, disabled: opening || busy,
+            onClick: () => removeRoom(value) }, h(DockIcon, { name: 'trash', size: 15 })),
+          tab === 'bots' && h('button', { type: 'button', className: 'dshc-text-btn',
             title: t('编辑 ') + botLabel(value), 'aria-label': t('编辑 ') + botLabel(value),
             onClick: () => editBot(value) }, h(DockIcon, { name: 'edit', size: 15 })))
       }
@@ -3435,9 +3492,17 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
                 : needle ? '没有匹配的群聊或 Bot。按回车创建同名群聊。' : '创建群聊，或先在 Bot 页添加成员。')),
             ...rows.map((row, index) => tab === 'rooms' && index === roomRows.length
               ? h(React.Fragment, { key: 'direct-' + row.value.id }, h('h3', null, t('成员私聊')), result(row, index)) : result(row, index)),
+            tab === 'rooms' && !pendingOnly && deletedRooms.length > 0 && h(React.Fragment, null,
+              h('h3', null, t('最近删除')),
+              ...deletedRooms.map(room => h('div', { key: 'deleted-' + room.id, className: 'dshc-dock-bot-row dshc-deleted-room',
+                'data-deleted-room': room.id },
+                h('div', { className: 'dshc-row-copy' }, h('strong', null, room.title),
+                  h('small', null, t('已删除 · {count} 位成员', { count: room.memberCount }))),
+                h('button', { type: 'button', className: 'dshc-text-btn', disabled: busy, title: t('恢复群聊'),
+                  'aria-label': t('恢复群聊') + ' ' + room.title, onClick: () => restoreRoom(room) }, t('恢复'))))),
             tab === 'rooms' && !pendingOnly && data?.legacy?.length > 0 && h('button', { type: 'button', className: 'dshc-text-btn dshc-dock-legacy',
               onClick: () => openDirectory(host, 'legacy') }, t('待升级的旧群'), h('small', null, data.legacy.length + t(' 个'))))))),
-        error && h('p', { role: 'alert', className: 'dshc-group-error' }, error),
+        (error || (!dialog && notice)) && h('p', { role: 'alert', className: 'dshc-group-error' }, error || notice),
         h('footer', { className: 'dshc-dock-footer' },
           h('button', { type: 'button', className: 'dshc-text-btn', disabled: !data, onClick: () => showCli() },
             h(DockIcon, { name: 'terminal' }), t('CLI 连接'),

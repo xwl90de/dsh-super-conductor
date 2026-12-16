@@ -13,6 +13,7 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 ## What's new
 
+- **v0.8.8** — Delete and restore groups, and appoint CLI Bots as group supervisors. Group rows and group settings now have a delete action; deleted groups move to **Recently deleted** at the bottom of the Groups list and can be restored later while member Bots are kept. A CLI Bot can now serve as the group supervisor and replies directly to unmentioned messages; model supervisors keep parallel delegation and summaries.
 - **v0.8.7** — Delete CLI connections and Bots: connections still bound to a Bot are protected, and deleting a Bot removes it from every group and direct chat while keeping group supervisors safe. CLI Bots for Codex, Claude Code and WorkBuddy AI now offer a model and reasoning effort read automatically from the local CLI configuration; CLI connections can store defaults and Bots can override them.
 - **v0.8.6** — WorkBuddy AI (international) support: Commander detects the CLI bundled with the desktop app, opens the default browser for a one-time sign-in when needed, and keeps its CLI login isolated from the desktop app. CLI connections and Bots also gain a credit-spending policy (Allow / Deny): Allow lets every session of that Bot use credit-spending Skills and generation tools automatically, Deny rejects them automatically, and neither shows a confirmation card.
 - **v0.8.5** — Codex dispatch works in any directory: the task template now passes `--skip-git-repo-check`, so non-git or untrusted working directories no longer fail with an exit-code 1 error, including model overrides and resumed Bot sessions.
@@ -23,7 +24,7 @@ Commander sits between DSH's session list and the native conversation. Use the n
 
 ## Install in DSH
 
-**Upgrade to 0.8.7 or later** for deleting CLI connections and Bots, automatic CLI model and reasoning-effort options, WorkBuddy AI support with automatic browser sign-in and the credit-spending policy, CLI session continuity, DSH 0.2.2-rc.5 compatibility, Windows Codex detection, Codex dispatch in any working directory, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
+**Upgrade to 0.8.8 or later** for deleting and restoring groups, CLI Bots as group supervisors, deleting CLI connections and Bots, automatic CLI model and reasoning-effort options, WorkBuddy AI support with automatic browser sign-in and the credit-spending policy, CLI session continuity, DSH 0.2.2-rc.5 compatibility, Windows Codex detection, Codex dispatch in any working directory, DSH access checks on all Commander HTTP routes, and the update reminder. Verify the installed version in Plugins. See [GitHub Releases](https://github.com/xwl90de/dsh-super-conductor/releases) for packaged builds.
 
 1. In DSH, open **插件** (Plugins) → **已安装** (Installed) → **添加插件** (Add plugin).
 2. Enter `https://github.com/xwl90de/dsh-super-conductor` as the source and install it.
@@ -51,13 +52,13 @@ In DSH, open **Settings → General → Language** and choose **English** or **�
 
 - Select **Commander · Chats & Bots** in the left sidebar to open the current or most recently active group. Start with **+** at the top of the middle column to create a Bot or group.
 - Switch between **Groups**, **Bots**, and **Fleet** without leaving the conversation. Select **Pending** to see groups with questions, failed deliveries to retry, or suggested preferences to review. Select it again to show all groups.
-- Select a group to open it, a Bot to chat privately, or the pencil icon to edit a Bot in **Bots**. Ordinary DSH sessions hide the Commander column and restore the model picker.
+- Select a group to open it, select the trash icon beside a group to delete it, a Bot to chat privately, or the pencil icon to edit a Bot in **Bots**. Ordinary DSH sessions hide the Commander column and restore the model picker.
 
 ## Create Bots and start a group
 
 1. Open **Bots → Create Bot**. Choose a DSH model or a saved CLI connection, then set a nickname, role, and avatar. Model Bots let you pick a model and its reasoning effort from the DSH catalog. CLI Bots for Codex, Claude Code and WorkBuddy AI also offer an optional model and reasoning effort; the choices are read automatically from the CLI's local configuration (for example Codex's `config.toml` and `models_cache.json`, or WorkBuddy AI's `~/.codebuddy/local_storage` catalog) and fall back to the connection defaults. A model Bot's display name combines its nickname and model, such as **小审-DeepSeek V4 Pro**. If the model list fails to load, choose **Reload models**. Your edits and saved binding stay intact.
-2. Choose **+ → Create group** in the middle column. Select members, confirm the supervisor, and link a workspace if needed. Select **Create and open** to go straight into the new conversation. A Bot can join multiple groups.
-3. Use the new group's starter guide or send your own task. Without a Bot mention, the supervisor replies and can delegate in parallel, wait for results, and summarize them. Type `@` to address one or more Bots, or choose **Everyone**. Select the recipients in the composer to add a mention to the draft. Bot direct chats display the Bot's model or CLI connection. Ordinary DSH sessions keep the model picker.
+2. Choose **+ → Create group** in the middle column. Select members, confirm the supervisor (a model Bot or a CLI Bot), and link a workspace if needed. Select **Create and open** to go straight into the new conversation. A Bot can join multiple groups.
+3. Use the new group's starter guide or send your own task. Without a Bot mention, the supervisor replies: a model supervisor can delegate in parallel, wait for results, and summarize them; a CLI supervisor replies to unmentioned messages directly without model delegation. Type `@` to address one or more Bots, or choose **Everyone**. Select the recipients in the composer to add a mention to the draft. Bot direct chats display the Bot's model or CLI connection. Ordinary DSH sessions keep the model picker.
 4. Open the avatar stack in the chat header to manage members, review assignments and delivery failures, or change group settings. Click a message avatar to mention that Bot or start a direct chat.
 
 ![The group-member picker opens above the DSH composer when typing an @ mention](docs/images/group-mention.png)
@@ -70,7 +71,7 @@ If a delivery stalls or times out, open **View delivery and retry**, then click 
 
 ### Group details and history
 
-The Commander column stays in place while group details open on the right. The **Assignments** tab shows each assignment, its status, and the Bot's result.
+The Commander column stays in place while group details open on the right. The **Assignments** tab shows each assignment, its status, and the Bot's result. In **Settings** you can rename the group, change the supervisor, link a workspace, edit group rules, or delete the group; deleting moves the group chat to **Recently deleted** at the bottom of the Groups list while keeping member Bots, and it can be restored from there.
 
 ![The group details view displays completed assignments while the Commander column remains visible](docs/images/group-details.png)
 
@@ -86,7 +87,7 @@ Use **Groups → Legacy groups to upgrade** to migrate an old group. Its origina
 
 Open **CLI connections** at the bottom of the middle column or choose a CLI in **Fleet**. Add and check a local CLI connection, with an optional absolute executable path and a 30-, 60-, or 120-minute default. Several Bots can share one connection. Sign-in and tool permissions are managed by the CLI. For Codex, Claude Code and WorkBuddy AI, connections can also store a default model and reasoning effort, read automatically from the CLI's local configuration.
 
-Select **Create CLI Bot** on a saved connection to preselect it. Add it as a group member and select a model Bot as the supervisor. You can mention the CLI Bot directly or have the supervisor delegate and summarize its result. CLI Bots accept text tasks, including paths to files in the group's workspace. Each dispatch uses context from the current conversation, applicable project rules, and the Bot's general preferences.
+Select **Create CLI Bot** on a saved connection to preselect it. Add it as a group member and choose a model Bot or a CLI Bot as the supervisor. A model supervisor can delegate in parallel and summarize results; a CLI supervisor replies to unmentioned messages directly. You can mention the CLI Bot directly or have the supervisor delegate and summarize its result. CLI Bots accept text tasks, including paths to files in the group's workspace. Each dispatch uses context from the current conversation, applicable project rules, and the Bot's general preferences.
 
 Codex and Claude Code keep a separate native session for each Bot in each group or direct chat. Sessions resume after restart. Tasks go through stdin. Progress messages show thinking status, tool calls and file changes, followed by the final answer. Other CLIs continue to receive conversation context as text.
 

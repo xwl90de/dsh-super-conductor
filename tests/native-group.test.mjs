@@ -136,11 +136,16 @@ test('CLI Bot mentions and supervisor work use only the active conversation', as
   const lead = (await native.command('bot', { provider: 'p', model: 'm', nickname: '主管' })).bot
   cliBot = (await native.command('bot', { kind: 'cli', connectionId: connection.id, nickname: '核查鱼', preference: '先写结论' })).bot
   assert.equal(displayName(cliBot), '核查鱼-Oh My Pi')
-  await assert.rejects(native.command('create', { title: '不允许', leadId: cliBot.id }), /模型 Bot/)
+  const { room: cliLed } = await native.command('create', { title: 'CLI 主管群', leadId: cliBot.id, memberIds: [lead.id] })
+  assert.equal(cliLed.leadId, cliBot.id)
+  assert.ok(cliLed.members.some(member => member.id === lead.id))
+  await native.command('room-delete', { roomId: cliLed.id })
   const makeRoom = async title => (await native.command('create', { title, leadId: lead.id, memberIds: [cliBot.id] })).room
   const room = await makeRoom('甲群')
   const other = await makeRoom('乙群')
-  await assert.rejects(native.command('lead', { roomId: room.id, id: cliBot.id }), /模型 Bot/)
+  await native.command('lead', { roomId: room.id, id: cliBot.id })
+  assert.equal((await native.command('summary', { roomId: room.id })).room.leadId, cliBot.id)
+  await native.command('lead', { roomId: room.id, id: lead.id })
   await native.command('rules', { roomId: room.id, rules: '甲群专用规则' })
   const { sessionId } = await native.command('direct', { id: cliBot.id })
   native = createNativeGroups(config)
@@ -178,6 +183,126 @@ test('CLI Bot mentions and supervisor work use only the active conversation', as
   assert.match(await send(room.id, 'timeout', '再请主管安排核查'), /主管汇总：failed 超时前已有结果/)
   assert.match(await send(room.id, 'direct-timeout', '@核查鱼 再核查'), /投递失败：CLI 超时\n\n超时前已有结果/)
   assert.equal((await native.command('view', { roomId: room.id })).room.deliveries[0].partial, '超时前已有结果')
+})
+
+test('CLI Bot can serve as group supervisor and answers unmentioned messages', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'conductor-cli-lead-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const runs = []
+  const agents = new Map()
+  let native
+  const controller = () => ({
+    async create({ sessionId, cwd }) {
+      agents.set(sessionId, { session: { header: { cwd }, snapshotEvents: () => [] }, model: { select() {} }, inject() {}, followup() {} })
+      return { sessionId }
+    },
+    async rename() {}, async resolveAgent(id) { return { agent: agents.get(id) } },
+  })
+  const config = {
+    file: join(dir, 'groups.json'), controller,
+    catalog: async () => ({ models: [{ id: 'm', provider: 'p', name: 'Model' }], current: { model: 'm', provider: 'p' } }),
+    cli: {
+      agents: [{ id: 'omp', name: 'Oh My Pi', bin: 'omp' }],
+      timeouts: [30, 60, 120],
+      async check() { return { status: 'available' } },
+      async run(input) { runs.push(input); return 'CLI 主管回复' },
+    },
+  }
+  native = createNativeGroups(config)
+  const { connection } = await native.command('cli-save', { agentId: 'omp', name: 'CLI 连接', timeoutMinutes: 30 })
+  const { bot: cliLead } = await native.command('bot', { kind: 'cli', connectionId: connection.id, nickname: '主管鱼' })
+  const { bot: member } = await native.command('bot', { provider: 'p', model: 'm', nickname: '成员' })
+  const { room } = await native.command('create', { title: 'CLI 主管群', leadId: cliLead.id, memberIds: [member.id] })
+  const messages = [{ id: 'lead-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '请直接回答' }] }]
+  let reply = ''
+  for await (const chunk of native.stream({ sessionId: room.id, messages, signal: AbortSignal.timeout(2000) }, () => { throw Error('default model called') })) {
+    if (chunk.type === 'text-delta') reply += chunk.text
+  }
+  assert.match(reply, /CLI 主管回复/)
+  assert.equal(runs.length, 1)
+  assert.match(runs[0].task, /你是本群主管/)
+  assert.match(runs[0].task, /请直接回答/)
+})
+
+test('deleting a group removes it, keeps its Bots, and hides internal sessions after reload', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'conductor-room-delete-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const agents = new Map()
+  let native
+  const controller = () => ({
+    async create({ sessionId, cwd }) {
+      agents.set(sessionId, { session: { header: { cwd }, snapshotEvents: () => [] }, model: { select() {} }, inject() {}, followup() {} })
+      return { sessionId }
+    },
+    async rename() {}, async resolveAgent(id) { return { agent: agents.get(id) } },
+  })
+  const options = { file: join(dir, 'groups.json'), controller, catalog: async () => ({ models: [{ id: 'm', provider: 'p', name: 'Model' }] }) }
+  native = createNativeGroups(options)
+  const lead = (await native.command('bot', { provider: 'p', model: 'm', nickname: '主管' })).bot
+  const member = (await native.command('bot', { provider: 'p', model: 'm', nickname: '成员' })).bot
+  const { room } = await native.command('create', { title: '待删群', leadId: lead.id, memberIds: [member.id] })
+  const { sessionId: directId } = await native.command('direct', { id: member.id })
+  const before = await native.command('navigation')
+  assert.ok(before.hiddenSessionIds.includes(room.id))
+  assert.deepEqual(await native.command('room-delete', { roomId: room.id }), { deleted: room.id })
+  const after = await native.command('navigation')
+  assert.deepEqual(after.rooms, [])
+  assert.ok(after.hiddenSessionIds.includes(room.id))
+  assert.ok(after.hiddenSessionIds.includes(directId))
+  await assert.rejects(native.command('room-delete', { roomId: room.id }), /群不存在/)
+  native = createNativeGroups(options)
+  const reopened = await native.command('list')
+  assert.equal(reopened.rooms.length, 0)
+  assert.ok(reopened.bots.some(bot => bot.id === lead.id))
+  assert.ok(reopened.bots.some(bot => bot.id === member.id))
+  assert.equal(reopened.deletedRooms.length, 1)
+  assert.equal(reopened.deletedRooms[0].id, room.id)
+  assert.equal(reopened.deletedRooms[0].memberCount, 2)
+  assert.ok((await native.command('navigation')).hiddenSessionIds.includes(room.id))
+  const restored = await native.command('room-restore', { roomId: room.id })
+  assert.equal(restored.room.id, room.id)
+  assert.equal(restored.room.title, '待删群')
+  assert.equal(restored.room.leadId, lead.id)
+  assert.equal(restored.room.members.length, 2)
+  const afterRestore = await native.command('list')
+  assert.equal(afterRestore.rooms.length, 1)
+  assert.equal(afterRestore.deletedRooms.length, 0)
+  assert.equal((await native.command('summary', { roomId: room.id })).room.title, '待删群')
+  await assert.rejects(native.command('room-restore', { roomId: room.id }), /找不到这个群聊/)
+  native = createNativeGroups(options)
+  assert.equal((await native.command('list')).rooms.length, 1)
+})
+
+test('deleting a Bot keeps trashed groups restorable and drops empty ones', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'conductor-room-trash-bot-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const agents = new Map()
+  let native
+  const controller = () => ({
+    async create({ sessionId, cwd }) {
+      agents.set(sessionId, { session: { header: { cwd }, snapshotEvents: () => [] }, model: { select() {} }, inject() {}, followup() {} })
+      return { sessionId }
+    },
+    async rename() {}, async resolveAgent(id) { return { agent: agents.get(id) } },
+  })
+  const options = { file: join(dir, 'groups.json'), controller, catalog: async () => ({ models: [{ id: 'm', provider: 'p', name: 'Model' }] }) }
+  native = createNativeGroups(options)
+  const lead = (await native.command('bot', { provider: 'p', model: 'm', nickname: '主管' })).bot
+  const member = (await native.command('bot', { provider: 'p', model: 'm', nickname: '成员' })).bot
+  const { room } = await native.command('create', { title: '待删群', leadId: lead.id, memberIds: [member.id] })
+  await native.command('room-delete', { roomId: room.id })
+  await native.command('bot-delete', { id: lead.id })
+  const trashed = await native.command('list')
+  assert.equal(trashed.deletedRooms.length, 1)
+  assert.equal(trashed.deletedRooms[0].leadId, member.id)
+  assert.equal(trashed.deletedRooms[0].memberCount, 1)
+  const restored = await native.command('room-restore', { roomId: room.id })
+  assert.equal(restored.room.leadId, member.id)
+  assert.deepEqual(restored.room.members.map(bot => bot.id), [member.id])
+  await native.command('room-delete', { roomId: room.id })
+  await native.command('bot-delete', { id: member.id })
+  assert.equal((await native.command('list')).deletedRooms.length, 0)
+  await assert.rejects(native.command('room-restore', { roomId: room.id }), /找不到这个群聊/)
 })
 
 test('group deliveries retain attachments, isolate rules and recover named replies after a reload', async t => {

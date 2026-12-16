@@ -35,12 +35,14 @@ function openDatabase(file) {
 
 const DELIVERY_IDLE_MS = 5 * 60_000
 const DELIVERY_MAX_MS = 120 * 60_000
+const MAX_DELETED_ROOMS = 20
 const span = ms => ms >= 60_000 ? Math.round(ms / 60_000) + ' 分钟' : Math.round(ms / 1000) + ' 秒'
 
 export function createNativeGroups({ file, controller, catalog, legacy, modelInfo, projectWorkspace, teamWorkspace, cli, delivery = {} }) {
   const { state, save } = openDatabase(file)
   const directs = state.directs ??= []
   const connections = state.cliConnections ??= []
+  const deletedRooms = state.deletedRooms ??= []
   const runningCli = new Set()
   const openingDirect = new Map()
   const migrating = new Set()
@@ -269,12 +271,13 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
   }
 
   async function createConversation({ title, lead, memberIds, workspace, workspaceId = '', legacyId, direct = false }) {
-    if (!direct && lead.kind === 'cli') throw Error('请选择模型 Bot 担任主管')
     const { models, current } = await catalog()
     const model = lead.kind === 'cli'
       ? models.find(m => m.provider === current?.provider && m.id === current?.model) || models[0]
       : models.find(m => m.provider === lead.provider && m.id === lead.model)
-    if (!model) throw Error(lead.kind === 'cli' ? '打开 CLI 私聊前，请在 DSH 中配置一个可用的模型连接' : '请先为 Bot 绑定可用模型')
+    if (!model) throw Error(lead.kind === 'cli'
+      ? (direct ? '打开 CLI 私聊前，请在 DSH 中配置一个可用的模型连接' : '请在 DSH 中配置一个可用的模型连接后再建群')
+      : '请先为 Bot 绑定可用模型')
     let composerModel = { provider: model.provider, model: model.id }
     if (modelInfo && (await modelInfo(composerModel))?.inputModalities?.includes('image') === false) {
       for (const model of models) {
@@ -376,7 +379,8 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
             ({ id, name, nickname, mention, avatar, avatarUrl, modelName, role, logo, portrait, kind, agentId })) })),
         directs: directs.map(({ id, leadId }) => ({ id, bot: visibleBot(botOf(leadId)) })),
         hiddenWorkspaceIds: [...new Set([...state.rooms, ...directs].map(room => room.teamWorkspaceId).filter(Boolean))],
-        hiddenSessionIds: [...state.rooms, ...directs].flatMap(room => [room.id, ...room.members.map(m => m.sessionId).filter(Boolean), ...(room.previousSessions || [])]),
+        hiddenSessionIds: [...new Set([...state.rooms, ...directs, ...deletedRooms].flatMap(room => [room.id, ...room.members.map(m => m.sessionId).filter(Boolean), ...(room.previousSessions || [])])
+          .concat(state.hiddenSessions || []))],
       }
     }
     if (action === 'roster') return { members: room ? roster(room).map(({ id, name, mention, role, provider, avatar, avatarUrl, logo, portrait, modelName, kind, agentId }) =>
@@ -387,6 +391,8 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
     if (action === 'list') return { bots: state.bots.map(visibleBot), connections, cliAgents: cli?.agents || [],
       rooms: state.rooms.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
         .map(room => ({ ...view(room), preview: room.rounds.at(-1)?.text.slice(0, 110) })),
+      deletedRooms: deletedRooms.map(room => ({ id: room.id, title: room.title, deletedAt: room.deletedAt || 0,
+        memberCount: room.members.length, leadId: room.leadId })),
       legacy: (legacy?.listGroups() || []).filter(g => !state.rooms.some(r => r.legacyId === g.id)).map(g => ({ id: g.id, title: g.title })) }
     if (action === 'import') {
       if (migrating.has(data.legacyId)) throw Error('正在读取旧群')
@@ -465,6 +471,14 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       for (let index = directs.length - 1; index >= 0; index -= 1) {
         if (directs[index].leadId === bot.id) directs.splice(index, 1)
       }
+      for (let index = deletedRooms.length - 1; index >= 0; index -= 1) {
+        const room = deletedRooms[index]
+        if (!room.members.some(item => item.id === bot.id)) continue
+        room.members = room.members.filter(item => item.id !== bot.id)
+        if (room.suggestions) room.suggestions = room.suggestions.filter(item => item.botId !== bot.id)
+        if (room.leadId === bot.id) room.leadId = room.members[0]?.id || ''
+        if (!room.members.length) deletedRooms.splice(index, 1)
+      }
       state.bots.splice(state.bots.indexOf(bot), 1)
       save()
       return { deleted: bot.id }
@@ -493,7 +507,46 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
         if (old) creating.delete(old.id)
       }
     }
+    if (action === 'room-restore') {
+      const id = clean(data.roomId || data.id)
+      const index = deletedRooms.findIndex(item => item.id === id)
+      if (index < 0) throw Error('回收站里找不到这个群聊')
+      if (groupOf(id)) throw Error('这个群聊已经恢复')
+      const snapshot = deletedRooms[index]
+      const members = snapshot.members.filter(member => botOf(member.id))
+      if (!members.length) throw Error('群里的 Bot 已全部不可用，无法恢复群聊')
+      const leadId = members.some(member => member.id === snapshot.leadId) ? snapshot.leadId : members[0].id
+      deletedRooms.splice(index, 1)
+      const restored = { ...snapshot, members, leadId, updatedAt: Date.now() }
+      delete restored.deletedAt
+      state.rooms.push(restored)
+      record(restored, '群聊已恢复')
+      save()
+      return { room: view(restored) }
+    }
     if (!room) throw Error('群不存在')
+    if (action === 'room-delete') {
+      if ([...active.keys()].some(key => key.startsWith(room.id + '/')) ||
+          room.members.some(member => pending.has(member.sessionId) || runningCli.has(cliKey(room, member.id)))) {
+        throw Error('群成员正在回复，请稍后删除群聊')
+      }
+      // 群聊与成员会话是宿主里的内部会话，删除后继续隐藏，避免重新出现在普通会话列表。
+      const hidden = state.hiddenSessions ??= []
+      for (const id of [room.id, ...room.members.map(member => member.sessionId).filter(Boolean), ...(room.previousSessions || [])]) {
+        if (id && !hidden.includes(id)) hidden.push(id)
+      }
+      state.rooms.splice(state.rooms.indexOf(room), 1)
+      deletedRooms.unshift({ ...room, deletedAt: Date.now() })
+      if (deletedRooms.length > MAX_DELETED_ROOMS) {
+        for (const dropped of deletedRooms.splice(MAX_DELETED_ROOMS)) {
+          for (const id of [dropped.id, ...dropped.members.map(member => member.sessionId).filter(Boolean), ...(dropped.previousSessions || [])]) {
+            if (id && !hidden.includes(id)) hidden.push(id)
+          }
+        }
+      }
+      save()
+      return { deleted: room.id }
+    }
     if (action === 'questions') return { questions: [...groupQuestions.values()].filter(entry => entry.roomId === room.id)
       .map(({ id, botName, questions }) => ({ id, botName, questions })) }
     if (action === 'answer-question') return answerGroupQuestion(room, data)
@@ -546,7 +599,6 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       if (member) record(room, displayName(botOf(data.id)) + ' 已移出群聊')
     } else if (action === 'lead') {
       if (!room.members.some(m => m.id === data.id)) throw Error('主管必须是本群成员')
-      if (botOf(data.id)?.kind === 'cli') throw Error('请选择模型 Bot 担任主管')
       if (room.leadId !== data.id) record(room, displayName(botOf(data.id)) + ' 成为主管')
       room.leadId = data.id
     } else if (action === 'decide') {
@@ -670,6 +722,7 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       const rules = !room.direct && (room.workspaceId ? state.projects[room.workspaceId] : room.rules)
       const task = [
         (room.direct ? '你正在与用户单独对话。' : '你正在群聊「' + room.title + '」中。') + '你的名称是 ' + target.name + '。',
+        !room.direct && room.leadId === member.id && '你是本群主管，没点名时由你直接接手回答。',
         '分工：' + ((member.role ?? profile.role) || '无'),
         rules && '项目规则（优先于通用偏好）：\n' + rules,
         profile.preference && '通用偏好：\n' + profile.preference,
