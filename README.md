@@ -51,7 +51,7 @@ In DSH, open **Settings → General → Language** and choose **English** or **�
 ## Navigate Commander
 
 - Select **Commander · Chats & Bots** in the left sidebar to open the current or most recently active group. Start with **+** at the top of the middle column to create a Bot or group.
-- Switch between **Groups**, **Bots**, and **Fleet** without leaving the conversation. Select **Pending** to see groups with questions, failed deliveries to retry, or suggested preferences to review. Select it again to show all groups.
+- Switch between **Groups**, **Bots**, and **Fleet** without leaving the conversation. The **Fleet** list automatically checks local CLIs and shows whether each one is detected on this machine; select **Check again** to re-run detection. Select **Pending** to see groups with questions, failed deliveries to retry, or suggested preferences to review. Select it again to show all groups.
 - Select a group to open it, select the trash icon beside a group to delete it, a Bot to chat privately, or the pencil icon to edit a Bot in **Bots**. Ordinary DSH sessions hide the Commander column and restore the model picker.
 
 ## Create Bots and start a group

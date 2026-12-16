@@ -564,7 +564,7 @@ function commanderFixture(extra = {}) {
   makeExports(react).apply(ctx)
   const shell = registrations.find(item => item.spec.id === 'conductor-dock')
   const dock = render({ type: shell.component, props: shell.spec.inject() })().find(node => node.type?.name === 'ConductorDock')
-  return { render, dock: render(dock, [data]), connection }
+  return { render, dock: render(dock, [data]), connection, data }
 }
 
 test('Commander filters pending rooms and starts a CLI Bot from its saved fleet connection', () => {
@@ -893,4 +893,30 @@ test('recently deleted groups appear in the group list and can be restored', asy
   const request = calls.find(call => call.path === '/conductor/native/room-restore')
   assert.equal(request.body.roomId, 'gone')
   assert.ok(calls.some(call => call.path === '/conductor/native/navigation'))
+})
+
+test('fleet tab automatically detects local CLI availability', async t => {
+  const { dock } = commanderFixture()
+  dock().button('舰队').props.onClick()
+  const paths = []
+  t.mock.method(globalThis, 'fetch', async path => {
+    paths.push(path)
+    assert.equal(path, '/conductor/availability')
+    return new Response(JSON.stringify({ ok: true, agents: [
+      { id: 'cx', status: 'available' }, { id: 'oc', status: 'missing' },
+    ] }))
+  })
+  const effect = dock().effects.find(fn => String(fn).includes('/availability'))
+  assert.ok(effect, 'fleet tab registers availability detection')
+  const cleanup = effect()
+  await new Promise(resolve => setImmediate(resolve))
+  cleanup()
+  assert.deepEqual(paths, ['/conductor/availability'])
+  const status = id => dock().find(node => node.props['data-fleet-status'] === id)
+  assert.equal(status('cx').props['data-availability'], 'available')
+  assert.ok(status('cx').children.includes('已检测到 CLI'))
+  assert.equal(status('oc').props['data-availability'], 'missing')
+  assert.ok(status('oc').children.includes('未找到 CLI'))
+  const footer = dock().find(node => node.type === 'small' && node.children.some(child => typeof child === 'string' && child.includes('可调用 1')))
+  assert.ok(footer, 'footer shows detected callable count')
 })

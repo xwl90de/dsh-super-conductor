@@ -384,6 +384,11 @@ window.__ModuleLoader__.load({
       "群聊与 Bot": "Groups and Bots",
       "舰队状态": "Fleet status",
       "筛选舰队状态": "Filter by fleet status",
+      "已检测到 CLI": "CLI detected",
+      "未找到 CLI": "CLI not found",
+      "入口不受支持": "Unsupported entry",
+      "状态待确认": "Status unknown",
+      "可调用 {count}": "{count} callable",
       "没有处于此状态的 CLI。": "No CLIs match this status.",
       "群成员 · Bot": "Group member Bots",
       "没有匹配的群成员": "No matching group members",
@@ -1137,6 +1142,7 @@ button[aria-current="page"]:has([data-dshc-current-launcher]) {background-color:
 .dshc-update-foot {color:var(--dsw-alias-label-secondary,#5c6169);font-size:12px}
 .dshc-conductor-dock.dshc-folded {padding:calc(var(--dsh-frame-top-clearance,0px) + 12px) 4px}
 .dshc-dock-subhead {display:flex;align-items:center;justify-content:space-between;padding:1px 6px 4px;gap:4px;min-height:30px;font-size:12px}
+.dshc-dock-subhead-actions {display:flex;align-items:center;gap:2px}
 .dshc-dock-subhead h3 {margin:0 0 0 3px;color:var(--group-muted);font-size:12px;font-weight:550}
 .dshc-dock-subhead [aria-pressed=true],.dshc-attention {color:var(--dsw-alias-label-info,#335ed9);background:color-mix(in srgb,#6394ff 13%,var(--dsw-alias-bg-base,#fff))}
 .dshc-attention {font-weight:550;font-size:11px;border-radius:6px;padding:2px 6px;white-space:nowrap}
@@ -1201,6 +1207,12 @@ button[aria-current="page"]:has([data-dshc-current-launcher]) {background-color:
 .dshc-dock-results .dshc-directory-row {gap:10px;min-height:57px;padding:8px 9px;border-radius:11px}
 .dshc-dock-results small {color:var(--group-muted);font-size:12px}
 .dshc-dock-results strong {font-size:14px;font-weight:580}
+.dshc-dock-results .dshc-dock-availability {display:flex;align-items:center;gap:4px;color:var(--group-muted);font-size:11px;line-height:1.35}
+.dshc-dock-availability .dshc-availability-dot {width:6px;height:6px;flex:none;border-radius:50%;corner-shape:round;background:#d3a35a}
+.dshc-dock-availability[data-availability=available] .dshc-availability-dot {background:#39b980}
+.dshc-dock-availability[data-availability=missing] .dshc-availability-dot {background:#9aa4ad}
+.dshc-dock-availability[data-availability=unsupported] .dshc-availability-dot {background:#d97757}
+.dshc-dock-availability[data-availability=loading] .dshc-availability-dot {background:#9aa4ad}
 .dshc-dock-results [data-highlight] {background:var(--group-well);box-shadow:inset 0 0 0 1px color-mix(in srgb,#658bf2 56%,transparent)}
 .dshc-dock-bot-row {display:flex;align-items:center;gap:2px;border-radius:11px;margin:2px 1px}
 .dshc-dock-bot-row[data-current] {background:color-mix(in srgb,#739cfa 17%,transparent)}
@@ -3317,6 +3329,8 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       const [dialog, setDialog] = React.useState(null)
       const [opening, setOpening] = React.useState(false)
       const [error, setError] = React.useState('')
+      const [availability, setAvailability] = React.useState(null)
+      const [availabilityTick, setAvailabilityTick] = React.useState(0)
       const dock = React.useRef(null)
       const tabs = React.useRef(null)
       const dockId = React.useId()
@@ -3328,6 +3342,7 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       const bots = data?.bots || []
       const connections = data?.connections || []
       const agents = data?.cliAgents || []
+      const availableCount = availability === null ? null : agents.filter(agent => availability[agent.id]?.status === 'available').length
       const pending = rooms.filter(room => room.attention)
       const roomRows = (pendingOnly ? pending : rooms)
         .filter(room => matches(room.title, ...room.members.map(botLabel)))
@@ -3355,6 +3370,20 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
         setPendingOnly(false)
         setDialog(null)
       }, [sessionId, activePanel, initialTab])
+      React.useEffect(() => {
+        if (tab !== 'fleet' || !data) return undefined
+        let live = true
+        const load = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+          api('/availability')
+            .then(body => { if (live) setAvailability(Object.fromEntries((body.agents ?? []).map(item => [item.id, item]))) })
+            .catch(() => { if (live) setAvailability({}) })
+        }
+        setAvailability(null)
+        load()
+        const timer = setInterval(load, 60_000)
+        return () => { live = false; clearInterval(timer) }
+      }, [tab, Boolean(data), availabilityTick])
       const onTabKey = event => {
         const index = DOCK_TABS.findIndex(([id]) => id === tab)
         const count = DOCK_TABS.length
@@ -3425,6 +3454,13 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
         const { type, value, links } = row
         const isRoom = type === 'room'
         const isBot = type === 'bot'
+        const isFleet = type === 'cli'
+        const detected = isFleet ? availability?.[value.id]?.status : null
+        const fleetStatus = isFleet ? detected ?? (availability === null ? 'loading' : 'unknown') : null
+        const fleetLabel = fleetStatus === 'available' ? t('已检测到 CLI')
+          : fleetStatus === 'missing' ? t('未找到 CLI')
+            : fleetStatus === 'unsupported' ? t('入口不受支持')
+              : fleetStatus === 'loading' ? t('availability.loading') : t('状态待确认')
         const selected = isRoom ? value.id === roomId : isBot && value.id === directBot
         const label = isRoom ? value.title : isBot ? value.nickname || botLabel(value) : value.name
         const linked = isBot && value.kind === 'cli' && connections.find(item => item.id === value.connectionId)
@@ -3441,7 +3477,10 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
           title, disabled: opening, onClick: () => activate(row) },
           isRoom ? h(AvatarStack, { members: value.members, leadId: value.leadId, size: 24 })
             : h(BotAvatar, { bot: isBot ? value : { kind: 'cli', agentId: value.id, modelName: label }, size: 34 }),
-          h('span', { className: 'dshc-row-copy' }, h('strong', null, label), h('small', null, detail)),
+          h('span', { className: 'dshc-row-copy' }, h('strong', null, label), h('small', null, detail),
+            isFleet && h('small', { className: 'dshc-dock-availability', 'data-availability': fleetStatus,
+              'data-fleet-status': value.id, title: fleetStatus === 'loading' ? undefined : t('availability.' + fleetStatus) },
+            h('span', { className: 'dshc-availability-dot' }), fleetLabel)),
           isRoom && value.attention && h('span', { className: 'dshc-attention', 'data-reason': value.attention }, t(attentionLabels[value.attention])),
           isBot && value.kind === 'cli' && h('span', { className: 'dshc-tag' }, 'CLI'),
           links && (links.length ? h('span', { className: 'dshc-linked' }) : h(DockIcon, { name: 'plus' })))
@@ -3483,8 +3522,11 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
               onClick: () => { setPendingOnly(!pendingOnly); setCursor(-1) } }, t('待处理 {count}', { count: pending.length })),
             tab === 'bots' && h('button', { type: 'button', className: 'dshc-text-btn', disabled: !data,
               onClick: () => editBot() }, t('创建 Bot')),
-            tab === 'fleet' && h('button', { type: 'button', className: 'dshc-text-btn',
-              onClick: () => host.get('layout').selectPanel(FLEET_PANEL_ID) }, t('派工记录'))),
+            tab === 'fleet' && h('span', { className: 'dshc-dock-subhead-actions' },
+              h('button', { type: 'button', className: 'dshc-text-btn', disabled: availability === null,
+                title: t('btn.recheck'), onClick: () => { setAvailability(null); setAvailabilityTick(value => value + 1) } }, t('btn.recheck')),
+              h('button', { type: 'button', className: 'dshc-text-btn',
+                onClick: () => host.get('layout').selectPanel(FLEET_PANEL_ID) }, t('派工记录')))),
           h('div', { key: tab, className: 'dshc-dock-results' },
             !data && h('p', { role: 'status' }, notice || t('正在载入…')),
             data && !rows.length && h('p', { role: 'status' }, t(tab === 'fleet' ? '没有匹配的 CLI'
@@ -3506,7 +3548,8 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
         h('footer', { className: 'dshc-dock-footer' },
           h('button', { type: 'button', className: 'dshc-text-btn', disabled: !data, onClick: () => showCli() },
             h(DockIcon, { name: 'terminal' }), t('CLI 连接'),
-            h('small', null, t('已配置 {count}/{total}', { count: fleet.filter(row => row.links.length).length, total: agents.length })))),
+            h('small', null, t('已配置 {count}/{total}', { count: fleet.filter(row => row.links.length).length, total: agents.length })
+              + (availableCount === null ? '' : ' · ' + t('可调用 {count}', { count: availableCount }))))),
         dialog && data && h(Dialog, { key: dialog.kind, title, side: dialog.kind === 'cli', close: dismiss },
           dialog.kind === 'new' && h('div', { className: 'dshc-new-actions' },
             action('创建群聊', 'chat', () => setDialog({ kind: 'room' })),
