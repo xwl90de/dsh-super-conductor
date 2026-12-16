@@ -23,6 +23,7 @@ import { createLeadDelivery } from './conductor-lead.js'
 import { createBotFactory, getBotCatalog } from './conductor-bots.js'
 import { PROVIDER_LOGO_IDS, providerLogoSpec, providerSvgXml } from './vendor/ds-bot/provider-logo-data.js'
 import { createNativeGroups } from './conductor-native.js'
+import { readCliOptions } from './conductor-cli-options.js'
 import { createGroupBridge } from './conductor-bridge.js'
 
 import { createDispatcher } from './conductor-dispatch.js'
@@ -719,11 +720,15 @@ export function apply(ctx) {
   const native = createNativeGroups({
     file: join(dirname(groupsPath()), 'conductor-native.json'), controller: getController, catalog: getCatalog, legacy: groups,
     cli: {
-      agents: AGENTS.map(({ id, name, argv, install, detect }) => ({ id, name, bin: argv[0], install, detect: detect || undefined })),
+      agents: AGENTS.map(({ id, name, argv, install, detect, options }) => ({ id, name, bin: argv[0], install, detect: detect || undefined,
+        supportsModel: Boolean(options?.model), supportsReasoning: Boolean(options?.reasoning) })),
       timeouts: DISPATCH_TIMEOUT_MINUTES,
       check(connection) {
         const agent = AGENTS.find(entry => entry.id === connection.agentId)
         return probeAgentAvailability({ ...agent, argv: connection.executable ? [connection.executable, ...agent.argv.slice(1)] : agent.argv }, ctx.get('subprocess'))
+      },
+      options(connection) {
+        return readCliOptions(connection.agentId)
       },
       run({ connection, cwd, task, signal, sessionId, onSession, progress }) {
         if (!cwd) throw Error('无法确定 CLI Bot 的会话工作目录')

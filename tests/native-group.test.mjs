@@ -558,3 +558,153 @@ test('WorkBuddy AI CLI connections and Bots persist and inherit the credit-spend
   await send('c3')
   assert.equal(runs[2].connection.allowCredits, true, 'clearing the override inherits the connection again')
 })
+
+test('CLI connections can be deleted only after their linked Bots are removed', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'conductor-cli-delete-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let native
+  const config = {
+    file: join(dir, 'groups.json'),
+    controller: () => ({ async create({ sessionId }) { return { sessionId } }, async rename() {} }),
+    catalog: async () => ({ models: [{ id: 'm', provider: 'p', name: 'Model' }] }),
+    cli: {
+      agents: [{ id: 'omp', name: 'Oh My Pi', bin: 'omp' }],
+      timeouts: [30, 60, 120],
+      async check() { return { status: 'available' } },
+      async run() { return 'ok' },
+    },
+  }
+  native = createNativeGroups(config)
+  const { connection } = await native.command('cli-save', { agentId: 'omp', name: '待删连接' })
+  const bot = (await native.command('bot', { kind: 'cli', connectionId: connection.id, nickname: '临时鱼' })).bot
+  await assert.rejects(native.command('cli-delete', { id: connection.id }), /仍被 1 只 Bot 使用/)
+  await native.command('bot-delete', { id: bot.id })
+  assert.deepEqual(await native.command('cli-delete', { id: connection.id }), { deleted: connection.id })
+  native = createNativeGroups(config)
+  const { connections, bots } = await native.command('list')
+  assert.equal(connections.length, 0)
+  assert.equal(bots.length, 0)
+  await assert.rejects(native.command('cli-delete', { id: connection.id }), /CLI 连接不存在/)
+})
+
+test('deleting a Bot removes it from groups and direct chats but keeps group supervisors protected', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'conductor-bot-delete-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let native
+  const agents = new Map()
+  const config = {
+    file: join(dir, 'groups.json'),
+    controller: () => ({
+      async create({ sessionId }) {
+        agents.set(sessionId, { model: { select() {} }, session: { header: {}, snapshotEvents: () => [] } })
+        return { sessionId }
+      },
+      async rename() {},
+      async resolveAgent(id) { return { agent: agents.get(id) } },
+    }),
+    catalog: async () => ({ models: [{ id: 'm', provider: 'p', name: 'Model' }], current: { model: 'm', provider: 'p' } }),
+  }
+  native = createNativeGroups(config)
+  const lead = (await native.command('bot', { provider: 'p', model: 'm', nickname: '主管' })).bot
+  const member = (await native.command('bot', { provider: 'p', model: 'm', nickname: '成员' })).bot
+  const { room } = await native.command('create', { title: '甲群', leadId: lead.id, memberIds: [member.id] })
+  await native.command('direct', { id: member.id })
+  await assert.rejects(native.command('bot-delete', { id: lead.id }), /主管/)
+  assert.deepEqual(await native.command('bot-delete', { id: member.id }), { deleted: member.id })
+  const after = await native.command('list')
+  assert.equal(after.bots.some(bot => bot.id === member.id), false)
+  assert.equal(after.rooms.find(item => item.id === room.id).members.some(bot => bot.id === member.id), false)
+  assert.equal((await native.command('navigation')).directs.some(item => item.bot?.id === member.id), false)
+  native = createNativeGroups(config)
+  const reopened = await native.command('list')
+  assert.equal(reopened.bots.some(bot => bot.id === member.id), false)
+  assert.equal(reopened.rooms.find(item => item.id === room.id).members.some(bot => bot.id === member.id), false)
+  assert.equal((await native.command('navigation')).directs.length, 0)
+  await assert.rejects(native.command('bot-delete', { id: member.id }), /找不到这只 Bot/)
+})
+
+test('Bot creation stores a reasoning effort from the model catalog and drops unsupported values', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'conductor-reasoning-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let native
+  const models = [{
+    id: 'm', provider: 'p', name: 'Model',
+    reasoning: { efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }], defaultEffort: 'high' },
+  }]
+  const config = {
+    file: join(dir, 'groups.json'),
+    controller: () => ({ async create({ sessionId }) { return { sessionId } }, async rename() {} }),
+    catalog: async () => ({ models }),
+  }
+  native = createNativeGroups(config)
+  const chosen = (await native.command('bot', { provider: 'p', model: 'm', nickname: '深思', reasoningEffort: 'high' })).bot
+  assert.equal(chosen.reasoningEffort, 'high')
+  const fallback = (await native.command('bot', { provider: 'p', model: 'm', nickname: '默认', reasoningEffort: 'bogus' })).bot
+  assert.equal(fallback.reasoningEffort, undefined)
+  await native.command('bot', { provider: 'p', model: 'm', id: chosen.id, nickname: '深思', reasoningEffort: 'low' })
+  native = createNativeGroups(config)
+  const reopened = (await native.command('list')).bots.find(bot => bot.id === chosen.id)
+  assert.equal(reopened.reasoningEffort, 'low')
+})
+
+test('CLI Bots store model and reasoning overrides, inherit connection defaults, and expose CLI options', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'conductor-cli-options-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const agents = new Map()
+  const runs = []
+  let native
+  const controller = () => ({
+    async create({ sessionId, cwd }) {
+      agents.set(sessionId, { session: { header: { cwd }, snapshotEvents: () => [] }, model: { select() {} }, inject() {}, followup() {} })
+      return { sessionId }
+    },
+    async rename() {}, async resolveAgent(id) { return { agent: agents.get(id) } },
+  })
+  const cliOptions = { agentId: 'codex', models: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', efforts: [{ id: 'low', name: 'low' }, { id: 'high', name: 'high' }] }],
+    efforts: [{ id: 'low', name: 'low' }, { id: 'high', name: 'high' }], defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium' }
+  const config = {
+    file: join(dir, 'groups.json'), controller,
+    catalog: async () => ({ models: [{ id: 'm', provider: 'p', name: 'Model' }], current: { model: 'm', provider: 'p' } }),
+    cli: {
+      agents: [{ id: 'codex', name: 'Codex', bin: 'codex', supportsModel: true, supportsReasoning: true },
+        { id: 'workbuddy-ai', name: 'WorkBuddy AI', bin: 'workbuddy-ai', supportsModel: true, supportsReasoning: true }],
+      timeouts: [30, 60, 120],
+      async check() { return { status: 'available' } },
+      async options() { return cliOptions },
+      async run(input) { runs.push(input); return 'CLI 结果' },
+    },
+  }
+  native = createNativeGroups(config)
+  const byAgent = await native.command('cli-options', { agentId: 'codex' })
+  assert.deepEqual(byAgent.options, cliOptions)
+  const { connection } = await native.command('cli-save', { agentId: 'codex', name: 'Codex 连接', model: 'gpt-6.3-astra', reasoningEffort: 'low' })
+  assert.equal(connection.model, 'gpt-6.3-astra')
+  assert.equal(connection.reasoningEffort, 'low')
+  const wbConnection = (await native.command('cli-save', { agentId: 'workbuddy-ai', name: 'WorkBuddy AI 连接',
+    model: 'auto', reasoningEffort: 'high' })).connection
+  assert.equal(wbConnection.model, 'auto')
+  assert.equal(wbConnection.reasoningEffort, 'high')
+  assert.deepEqual((await native.command('cli-options', { connectionId: connection.id })).options, cliOptions)
+  await assert.rejects(native.command('cli-options', { connectionId: 'missing' }), /CLI 连接不存在/)
+  await native.command('bot', { provider: 'p', model: 'm', nickname: '主管' })
+  const cliBot = (await native.command('bot', { kind: 'cli', connectionId: connection.id, nickname: '码鱼',
+    model: 'gpt-6.3-astra', reasoningEffort: 'high' })).bot
+  assert.equal(cliBot.model, 'gpt-6.3-astra')
+  assert.equal(cliBot.reasoningEffort, 'high')
+  const { sessionId } = await native.command('direct', { id: cliBot.id })
+  const send = async key => {
+    const messages = [{ id: key, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '写个脚本' }] }]
+    for await (const _ of native.stream({ sessionId, messages, signal: AbortSignal.timeout(2000) }, () => {})) { /* drain */ }
+  }
+  await send('o1')
+  assert.equal(runs[0].connection.model, 'gpt-6.3-astra')
+  assert.equal(runs[0].connection.reasoningEffort, 'high')
+  await native.command('bot', { kind: 'cli', connectionId: connection.id, id: cliBot.id, nickname: '码鱼', model: '', reasoningEffort: '' })
+  await send('o2')
+  assert.equal(runs[1].connection.model, 'gpt-6.3-astra')
+  assert.equal(runs[1].connection.reasoningEffort, 'low')
+  native = createNativeGroups(config)
+  const reopened = (await native.command('list')).bots.find(bot => bot.id === cliBot.id)
+  assert.equal(reopened.model, undefined)
+  assert.equal(reopened.reasoningEffort, undefined)
+})

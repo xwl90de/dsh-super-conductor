@@ -89,6 +89,13 @@ window.__ModuleLoader__.load({
       "请选择小于 25 MB 的图片": "Choose an image under 25 MB.",
       "图片过大，请换一张": "This image is too large. Choose another.",
       "模型与连接": "Model and connection",
+      "模型（可选）": "Model (optional)",
+      "CLI 默认": "CLI default",
+      "CLI 默认（{value}）": "CLI default ({value})",
+      "跟随连接默认（{value}）": "Use connection default ({value})",
+      "正在读取 CLI 模型与推理强度…": "Reading CLI models and reasoning efforts…",
+      "无法读取 CLI 模型列表，仍可使用 CLI 默认配置。": "Could not read CLI models. The CLI default still applies.",
+      "重新读取": "Reload",
       "当前目录中没有此模型": "Model not listed in the current catalog",
       "正在加载模型列表…": "Loading models…",
       "无法读取 DSH 模型列表，原有绑定已保留。": "Could not load DSH models. Saved bindings are unchanged.",
@@ -172,6 +179,14 @@ window.__ModuleLoader__.load({
       " 分钟": " min",
       "检测": "Check",
       "编辑": "Edit",
+      "删除": "Delete",
+      "删除 Bot": "Delete Bot",
+      "先删除或改绑已绑定的 Bot": "Delete or rebind the linked Bots first",
+      "删除 CLI 连接「{name}」？": "Delete CLI connection “{name}”?",
+      "确定删除 Bot「{name}」吗？群聊记录会保留，但该 Bot 的私聊会一并删除。": "Delete Bot “{name}”? Group history is kept, but its direct chat is removed.",
+      "该连接仍被 {count} 只 Bot 使用，请先删除或改绑这些 Bot": "This connection is still used by {count} Bots. Delete or rebind them first.",
+      "这只 Bot 是群聊「{title}」的主管，请先更换主管": "This Bot is the supervisor of group “{title}”. Choose a new supervisor first.",
+      "这只 Bot 正在回复，请稍后删除": "This Bot is replying. Delete it after it finishes.",
       "通过 PATH 查找 ": "Find on PATH: ",
       "自动探测安装目录": "Detect the install directory automatically",
       "留空，自动探测 WorkBuddy AI 安装目录": "Leave blank to auto-detect the WorkBuddy AI installation",
@@ -2191,9 +2206,27 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       const [editingAvatar, setEditingAvatar] = React.useState(false)
       const [effort, setEffort] = React.useState(bot?.reasoningEffort || '')
       const [connectionId, setConnection] = React.useState(bot?.connectionId || initialConnection?.id || '')
+      const [cliModel, setCliModel] = React.useState(bot?.kind === 'cli' ? bot.model || '' : '')
+      const [cliEffort, setCliEffort] = React.useState(bot?.kind === 'cli' ? bot.reasoningEffort || '' : '')
+      const [cliOptions, setCliOptions] = React.useState(null)
+      const [cliOptionsRevision, setCliOptionsRevision] = React.useState(0)
+      React.useEffect(() => {
+        if (kind !== 'cli' || !connectionId) { setCliOptions(null); return }
+        let live = true
+        setCliOptions(null)
+        nativePost('cli-options', { connectionId })
+          .then(result => { if (live) setCliOptions(result.options || { models: [], efforts: [] }) })
+          .catch(() => { if (live) setCliOptions({ failed: true }) })
+        return () => { live = false }
+      }, [kind, connectionId, cliOptionsRevision])
       const model = kind === 'model' ? catalog.find(m => JSON.stringify([m.provider, m.id]) === selection) : undefined
       const connection = kind === 'cli' ? connections.find(item => item.id === connectionId) : undefined
       const cliAgent = connection && cliAgents.find(item => item.id === connection.agentId)
+      const cliModelOption = cliOptions?.models?.find(item => item.id === cliModel)
+      const cliDefaultModel = connection?.model || cliOptions?.defaultModel || ''
+      const cliDefaultOption = cliOptions?.models?.find(item => item.id === cliDefaultModel)
+      const cliEfforts = cliModelOption?.efforts?.length ? cliModelOption.efforts
+        : cliDefaultOption?.efforts?.length ? cliDefaultOption.efforts : cliOptions?.efforts || []
       const saved = bots.find(b => b.id === appearance.avatarFrom)
       const profile = { ...bot, kind, agentId: connection?.agentId, avatar: appearance.avatar, nickname, name: '',
         modelName: model?.name || cliAgent?.name || bot?.modelName, logo: model ? model.logo : bot?.logo,
@@ -2203,9 +2236,21 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
         event.preventDefault()
         if (!model && !connection) return
         const fields = Object.fromEntries(new FormData(event.currentTarget))
-        const result = await run('bot', { ...fields, kind, nickname, id: bot?.id, provider: model?.provider, model: model?.id, connectionId: connection?.id,
-          reasoningEffort: effort, avatar: appearance.avatar, avatarImage: appearance.image, avatarFrom: appearance.avatarFrom })
+        const result = await run('bot', { ...fields, kind, nickname, id: bot?.id, provider: model?.provider,
+          model: kind === 'cli' ? cliModel : model?.id, connectionId: connection?.id,
+          reasoningEffort: kind === 'cli' ? cliEffort : effort,
+          avatar: appearance.avatar, avatarImage: appearance.image, avatarFrom: appearance.avatarFrom })
         if (result) close(result.bot)
+      }
+      const [removing, setRemoving] = React.useState(false)
+      const remove = async () => {
+        if (removing || !bot) return
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' &&
+          !window.confirm(t('确定删除 Bot「{name}」吗？群聊记录会保留，但该 Bot 的私聊会一并删除。', { name: botLabel(bot) }))) return
+        setRemoving(true)
+        const result = await run('bot-delete', { id: bot.id })
+        setRemoving(false)
+        if (result) close()
       }
       return h(React.Fragment, null,
         h('form', { className: 'dshc-profile-form', onSubmit: save },
@@ -2226,9 +2271,24 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
                   t(directory.failed ? '无法读取 DSH 模型列表，原有绑定已保留。' : '部分连接的模型列表未能加载。')),
                 h('button', { type: 'button', className: 'dshc-text-btn', onClick: reload }, t('重新加载模型'))))
             : h('div', null,
-              h('label', null, t('CLI 连接'), h('select', { value: connectionId, onChange: e => setConnection(e.target.value) },
+              h('label', null, t('CLI 连接'), h('select', { value: connectionId, onChange: e => { setConnection(e.target.value); setCliModel(''); setCliEffort('') } },
                 option('', t('选择已保存的连接')), ...connections.map(c => option(c.id, c.name)))),
               h('p', { className: 'dshc-dialog-note' }, t('CLI Bot 可作为普通成员被 @ 或由主管派工。任务文字会交给所选 CLI。')),
+              connection && (cliAgent?.supportsModel || cliAgent?.supportsReasoning) && cliOptions === null && h('p', { role: 'status' }, t('正在读取 CLI 模型与推理强度…')),
+              connection && cliOptions?.failed && h('div', null,
+                h('p', { role: 'alert', className: 'dshc-group-error' }, t('无法读取 CLI 模型列表，仍可使用 CLI 默认配置。')),
+                h('button', { type: 'button', className: 'dshc-text-btn', onClick: () => setCliOptionsRevision(value => value + 1) }, t('重新读取'))),
+              connection && cliOptions && !cliOptions.failed && cliOptions.models?.length > 0 && h('label', null, t('模型（可选）'),
+                h('select', { value: cliModel, onChange: e => { setCliModel(e.target.value); setCliEffort('') } },
+                  option('', connection.model ? t('跟随连接默认（{value}）', { value: connection.model })
+                    : cliOptions.defaultModel ? t('CLI 默认（{value}）', { value: cliOptions.defaultModel }) : t('CLI 默认')),
+                  ...cliOptions.models.map(item => option(item.id, item.name && item.name !== item.id ? item.name + ' (' + item.id + ')' : item.id)))),
+              connection && cliOptions && !cliOptions.failed && cliEfforts.length > 0 && h('label', null, t('推理强度'),
+                h('select', { value: cliEffort, onChange: e => setCliEffort(e.target.value) },
+                  option('', connection.reasoningEffort ? t('跟随连接默认（{value}）', { value: connection.reasoningEffort })
+                    : (cliModelOption?.defaultEffort || cliOptions.defaultEffort)
+                      ? t('CLI 默认（{value}）', { value: cliModelOption?.defaultEffort || cliOptions.defaultEffort }) : t('CLI 默认')),
+                  ...cliEfforts.map(item => option(item.id, item.name)))),
               connection?.agentId === 'workbuddy-ai' && h('label', null, t('消耗积分'),
                 h('select', { name: 'allowCredits', defaultValue: bot?.allowCredits === true ? 'allow' : bot?.allowCredits === false ? 'deny' : '' },
                   option('', t('跟随连接（{policy}）', { policy: connection.allowCredits ? t('同意') : t('不同意') })),
@@ -2244,6 +2304,7 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
           h('label', null, t('通用偏好'), h('textarea', { name: 'preference', maxLength: 2000, defaultValue: bot?.preference,
             placeholder: t('例如先给结论，再说明修改理由') })),
           h('footer', { className: 'dshc-dialog-actions' },
+            bot && h('button', { type: 'button', className: 'dshc-btn dshc-btn-danger', style: { marginRight: 'auto' }, disabled: removing, onClick: remove }, t('删除 Bot')),
             h('button', { type: 'button', className: 'dshc-btn', onClick: () => close() }, t('取消')),
             h('button', { className: 'dshc-btn dshc-btn-primary', disabled: !model && !connection }, bot ? t('保存 Bot') : t('创建 Bot')))),
         editingAvatar && h(AvatarChooser, { value: appearance, profile, bots: bots.filter(item => item.id !== bot?.id),
@@ -2393,6 +2454,17 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
       const [editor, setEditor] = React.useState(null)
       const [agentId, setAgent] = React.useState(focusAgent || '')
       const [checks, setChecks] = React.useState({})
+      const [cliOptions, setCliOptions] = React.useState(null)
+      const [cliOptionsRevision, setCliOptionsRevision] = React.useState(0)
+      React.useEffect(() => {
+        if (!editor || !agentId) return
+        let live = true
+        setCliOptions(null)
+        nativePost('cli-options', { agentId })
+          .then(result => { if (live) setCliOptions(result.options || { models: [], efforts: [] }) })
+          .catch(() => { if (live) setCliOptions({ failed: true }) })
+        return () => { live = false }
+      }, [editor, agentId, cliOptionsRevision])
       const start = connection => {
         setAgent(connection?.agentId || focusAgent || cliAgents[0]?.id || '')
         setEditor(connection || {})
@@ -2409,6 +2481,12 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
         const result = await run('cli-check', { id })
         if (result) setChecks(previous => ({ ...previous, [id]: result.availability.status }))
       }
+      const remove = async connection => {
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' &&
+          !window.confirm(t('删除 CLI 连接「{name}」？', { name: connection.name }))) return
+        const result = await run('cli-delete', { id: connection.id })
+        if (result) setEditor(null)
+      }
       const agent = cliAgents.find(item => item.id === agentId)
       const status = { available: t('可执行 · 登录待确认'), missing: t('未找到可执行文件'), unsupported: t('当前不支持此执行入口'), unknown: t('无法确认状态') }
       return h('section', { className: 'dshc-directory' },
@@ -2424,10 +2502,13 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
               h('div', { className: 'dshc-profile-hero' },
                 h(BotAvatar, { bot: { kind: 'cli', agentId: connection.agentId, modelName: type?.name }, size: 40 }),
                 h('div', { className: 'dshc-row-copy' }, h('strong', null, connection.name),
-                  h('small', null, [type?.name, connection.timeoutMinutes + t(' 分钟'), connection.model,
+                  h('small', null, [type?.name, connection.timeoutMinutes + t(' 分钟'), connection.model, connection.reasoningEffort,
                     connection.agentId === 'workbuddy-ai' && (connection.allowCredits ? t('可消耗积分') : t('不可消耗积分'))].filter(Boolean).join(' · '))),
                 h('button', { type: 'button', className: 'dshc-btn', disabled: busy, onClick: () => check(connection.id) }, t('检测')),
-                h('button', { type: 'button', className: 'dshc-btn', disabled: busy, onClick: () => start(connection) }, t('编辑'))),
+                h('button', { type: 'button', className: 'dshc-btn', disabled: busy, onClick: () => start(connection) }, t('编辑')),
+                h('button', { type: 'button', className: 'dshc-btn dshc-btn-danger', disabled: busy || linked.length > 0,
+                  title: linked.length ? t('先删除或改绑已绑定的 Bot') : undefined,
+                  onClick: () => remove(connection) }, t('删除'))),
               h('small', null, connection.executable || (type?.detect
                 ? t('自动探测安装目录')
                 : t('通过 PATH 查找 ') + (type?.bin || connection.agentId))),
@@ -2456,7 +2537,18 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
                   option('deny', t('不同意')), option('allow', t('同意')))),
               agentId === 'workbuddy-ai' && h('p', { className: 'dshc-dialog-note' },
                 t('同意后该连接下的 CLI Bot 会话会自动允许消耗积分的技能与生成工具；不同意则自动拒绝，均不会弹出确认卡片。')),
-              agentId === 'codex' && h('label', null, t('Codex 模型（可选）'), h('input', { name: 'model', defaultValue: editor.model, maxLength: 160, placeholder: t('留空，使用 Codex 默认配置') })),
+              (agent?.supportsModel || agent?.supportsReasoning) && cliOptions === null && h('p', { role: 'status' }, t('正在读取 CLI 模型与推理强度…')),
+              cliOptions && !cliOptions.failed && cliOptions.models?.length > 0 && h('label', null, t('模型（可选）'),
+                h('select', { name: 'model', defaultValue: editor.model || '' },
+                  option('', t('CLI 默认')), ...cliOptions.models.map(item => option(item.id, item.name && item.name !== item.id ? item.name + ' (' + item.id + ')' : item.id)))),
+              cliOptions && !cliOptions.failed && cliOptions.efforts?.length > 0 && h('label', null, t('推理强度'),
+                h('select', { name: 'reasoningEffort', defaultValue: editor.reasoningEffort || '' },
+                  option('', t('CLI 默认')), ...cliOptions.efforts.map(item => option(item.id, item.name)))),
+              cliOptions?.failed && h('div', null,
+                h('p', { role: 'alert', className: 'dshc-group-error' }, t('无法读取 CLI 模型列表，仍可使用 CLI 默认配置。')),
+                h('button', { type: 'button', className: 'dshc-text-btn', onClick: () => setCliOptionsRevision(value => value + 1) }, t('重新读取'))),
+              agentId === 'codex' && cliOptions && (cliOptions.failed || !(cliOptions.models?.length > 0)) &&
+                h('label', null, t('Codex 模型（可选）'), h('input', { name: 'model', defaultValue: editor.model, maxLength: 160, placeholder: t('留空，使用 Codex 默认配置') })),
               h('p', { className: 'dshc-dialog-note' }, t('登录和工具权限由 CLI 自己管理。检测仅确认可执行文件可用。')),
               agent?.install && h('div', { className: 'dshc-install' }, h('small', null, t('安装参考')), h('code', null, agent.install)),
               notice && h('p', { role: 'alert', className: 'dshc-group-error' }, notice),
@@ -3284,7 +3376,9 @@ button.dshc-group-recipients:hover,button.dshc-direct-binding:hover {background:
         const label = isRoom ? value.title : isBot ? value.nickname || botLabel(value) : value.name
         const linked = isBot && value.kind === 'cli' && connections.find(item => item.id === value.connectionId)
         const detail = isRoom ? value.preview || t('{count} 位成员', { count: value.members.length })
-          : isBot ? [linked?.name || value.modelName || value.model, value.role].filter(Boolean).join(' · ')
+          : isBot ? (value.kind === 'cli'
+            ? [linked?.name || value.modelName, value.model, value.reasoningEffort, value.role]
+            : [value.modelName || value.model, value.role]).filter(Boolean).join(' · ')
             : !links.length ? t('未配置') : links.length > 1 ? t('共 {count} 个连接', { count: links.length })
               : links[0].timeoutMinutes + t(' 分钟') + ' · ' + t('已绑定 {count} 个 Bot', {
                 count: bots.filter(bot => bot.connectionId === links[0].id).length })

@@ -615,6 +615,72 @@ for (const [label, loader] of LOADERS) test(label + ': WorkBuddy AI CLI Bots wit
   }
 })
 
+for (const [label, loader] of LOADERS) test(label + ': CLI Bot model and reasoning options become Codex flags', async () => {
+  const { state, tool } = loader()
+  const events = [
+    { type: 'thread.started', thread_id: 'opt-1' },
+    { type: 'item.completed', item: { type: 'agent_message', text: 'ok' } },
+  ]
+  state.subprocess = fakeSubprocess(chunkify(events.map(e => JSON.stringify(e)).join('\n')))
+  const result = await tool.execute({ agent: 'codex', task: 'hi' }, EXEC, {
+    connection: { model: 'gpt-6.3-astra', reasoningEffort: 'high' },
+  })
+  assert.equal(result, 'ok')
+  assert.deepEqual(state.subprocess.spec.argv,
+    ['codex', 'exec', '-m', 'gpt-6.3-astra', '-c', 'model_reasoning_effort=high', '--skip-git-repo-check', '--json', '-'])
+})
+
+for (const [label, loader] of LOADERS) test(label + ': CLI Bot model and reasoning options become Claude flags', async () => {
+  const { state, tool } = loader()
+  state.subprocess = fakeSubprocess(['{"type":"system","subtype":"init","session_id":"claude-1"}\n', '{"type":"result","result":"ok"}\n'])
+  let saved
+  const result = await tool.execute({ agent: 'claude-code', task: 'hi' }, EXEC, {
+    connection: { model: 'opus', reasoningEffort: 'high' }, onSession(id) { saved = id },
+  })
+  assert.equal(result, 'ok')
+  assert.equal(saved, 'claude-1')
+  assert.deepEqual(state.subprocess.spec.argv,
+    ['claude', '-p', '--verbose', '--output-format', 'stream-json', '--model', 'opus', '--effort', 'high'])
+  state.subprocess = fakeSubprocess(['{"type":"result","result":"ok"}'])
+  await tool.execute({ agent: 'claude-code', task: 'again' }, EXEC, {
+    connection: { model: 'opus', reasoningEffort: 'low' }, sessionId: 'claude-1',
+  })
+  assert.deepEqual(state.subprocess.spec.argv,
+    ['claude', '-p', '--verbose', '--output-format', 'stream-json', '--model', 'opus', '--effort', 'low', '--resume', 'claude-1'])
+})
+
+for (const [label, loader] of LOADERS) test(label + ': CLI Bot model and reasoning options become WorkBuddy AI flags', async () => {
+  const root = mkdtempSync(join(testHome, 'wb-ai-options-'))
+  const script = join(root, 'versions', '5.12.5', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy')
+  mkdirSync(dirname(script), { recursive: true })
+  writeFileSync(script, '#!/usr/bin/env node\n')
+  const previous = process.env.WORKBUDDY_AI_HOME
+  process.env.WORKBUDDY_AI_HOME = root
+  try {
+    const { state, tool } = loader()
+    state.subprocess = fakeSubprocess(['ok'])
+    assert.equal(await tool.execute({ agent: 'workbuddy-ai', task: 'hi' }, EXEC, {
+      connection: { id: 'c1', agentId: 'workbuddy-ai', allowCredits: false, model: 'auto', reasoningEffort: 'high', timeoutMinutes: 30 },
+      cwd: root,
+    }), 'ok')
+    assert.deepEqual(state.subprocess.spec.argv.slice(-5), ['-p', '--model', 'auto', '--effort', 'high'])
+    assert.deepEqual(state.subprocess.spec.stdio.stdin, { data: 'hi' })
+    const fake = fakeStreamJsonSubprocess()
+    state.subprocess = fake.service
+    assert.equal(await tool.execute({ agent: 'workbuddy-ai', task: '生成一张图片' }, EXEC, {
+      connection: { id: 'c1', agentId: 'workbuddy-ai', allowCredits: true, model: 'auto', reasoningEffort: 'low', timeoutMinutes: 30 },
+      cwd: root,
+    }), '完成')
+    const argv = state.subprocess.spec.argv
+    assert.deepEqual(argv.slice(-4), ['--model', 'auto', '--effort', 'low'])
+    assert.ok(argv.includes('stream-json'))
+    assert.equal(argv[argv.length - 5], '--verbose')
+  } finally {
+    if (previous === undefined) delete process.env.WORKBUDDY_AI_HOME
+    else process.env.WORKBUDDY_AI_HOME = previous
+  }
+})
+
 test('Codex resumes the exact thread, sends long prompts via stdin and separates progress from the answer', async () => {
   const { state, tool } = loadIndexTool()
   const events = [

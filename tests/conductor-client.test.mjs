@@ -737,3 +737,91 @@ test('automatic installation is opt-in and respects skipped releases and migrati
   assert.equal(installs, 1)
   assert.ok(view.find(node => node.props.role === 'status' && node.children[0].includes('重启')))
 })
+
+test('creating a Bot auto-reads the catalog and offers model reasoning efforts', async t => {
+  const { dock, render } = commanderFixture()
+  dock().button('Bot').props.onClick()
+  dock().button('创建 Bot').props.onClick()
+  const form = render(dock().find(node => node.type?.name === 'BotForm'))
+  t.mock.method(globalThis, 'fetch', async path => {
+    assert.equal(path, '/conductor/catalog')
+    return { ok: true, status: 200, json: async () => ({
+      current: { provider: 'provider', model: 'flash' },
+      models: [{ provider: 'provider', id: 'flash', name: 'Flash',
+        reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'high' } }],
+    }) }
+  })
+  form().effects[0]()
+  await new Promise(resolve => setImmediate(resolve))
+  const options = node => {
+    const found = []
+    const walk = value => {
+      if (Array.isArray(value)) value.forEach(walk)
+      else if (value && typeof value === 'object') {
+        if (value.type === 'option') found.push(value.props.value)
+        walk(value.children)
+      }
+    }
+    walk(node)
+    return found
+  }
+  const effort = form().find(node => node.type === 'select' && options(node).includes('high'))
+  assert.ok(effort, 'reasoning effort select is rendered from the catalog')
+  assert.deepEqual(options(effort), ['', 'low', 'high'])
+})
+
+test('Bot and CLI connection editors expose delete actions and block deleting linked connections', () => {
+  const { dock, render } = commanderFixture()
+  dock().button('Bot').props.onClick()
+  dock().button('编辑 小审-Flash').props.onClick()
+  const form = render(dock().find(node => node.type?.name === 'BotForm'))
+  assert.ok(form().button('删除 Bot'))
+  dock().button('舰队').props.onClick()
+  dock().find(node => node.props.title === 'OpenCode').props.onClick()
+  const drawer = render(dock().find(node => node.type?.name === 'CliConnections'))
+  const remove = drawer().button('删除')
+  assert.ok(remove)
+  assert.equal(remove.props.disabled, true)
+  assert.equal(remove.props.title, '先删除或改绑已绑定的 Bot')
+})
+
+test('creating a CLI Bot auto-reads the CLI models and reasoning levels', async t => {
+  const { dock, render, connection } = commanderFixture()
+  dock().button('舰队').props.onClick()
+  dock().find(node => node.props.title === 'OpenCode').props.onClick()
+  const drawer = dock().find(node => node.type?.name === 'CliConnections')
+  drawer.props.createBot(connection)
+  const form = render(dock().find(node => node.type?.name === 'BotForm'))
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    requests.push({ path, body: JSON.parse(init.body) })
+    return { ok: true, status: 200, json: async () => ({ ok: true, options: {
+      agentId: 'oc',
+      models: [{ id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', efforts: [{ id: 'low', name: 'low' }, { id: 'high', name: 'high' }] }],
+      efforts: [{ id: 'low', name: 'low' }, { id: 'high', name: 'high' }],
+      defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
+    } }) }
+  })
+  form().effects[1]()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(requests, [{ path: '/conductor/native/cli-options', body: { connectionId: 'saved' } }])
+  const options = node => {
+    const found = []
+    const walk = value => {
+      if (Array.isArray(value)) value.forEach(walk)
+      else if (value && typeof value === 'object') {
+        if (value.type === 'option') found.push(value.props.value)
+        walk(value.children)
+      }
+    }
+    walk(node)
+    return found
+  }
+  const modelSelect = form().find(node => node.type === 'select' && options(node).includes('gpt-6.3-astra'))
+  assert.ok(modelSelect, 'CLI model select is rendered')
+  assert.deepEqual(options(modelSelect), ['', 'gpt-6.3-astra'])
+  const effortSelect = form().find(node => node.type === 'select' && options(node).includes('high'))
+  assert.ok(effortSelect, 'CLI reasoning select is rendered')
+  assert.deepEqual(options(effortSelect), ['', 'low', 'high'])
+  assert.equal(form().button('创建 Bot').props.disabled, false)
+})

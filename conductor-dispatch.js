@@ -402,17 +402,42 @@ export function createDispatcher(config) {
   }
 
   /**
+   * Append per-agent model/reasoning option flags from dispatch.json metadata.
+   * `options.model.flag` and `options.reasoning.flag` are argv templates that
+   * receive `{model}` / `{effort}`; `insertAt` controls where they are spliced
+   * (Codex needs flags right after its `exec` subcommand).
+   */
+  function applyOptionArgs(argv, agent, selection = {}) {
+    const specs = agent.options || {}
+    const groups = new Map()
+    for (const [kind, field, token] of [['model', 'model', '{model}'], ['reasoning', 'reasoningEffort', '{effort}']]) {
+      const spec = specs[kind]
+      const raw = selection[field]
+      const value = typeof raw === 'string' ? raw.trim() : ''
+      if (!spec || !Array.isArray(spec.flag) || !value) continue
+      const parts = spec.flag.map(part => part.split(token).join(value))
+      const at = Number.isInteger(spec.insertAt) ? Math.max(0, Math.min(spec.insertAt, argv.length)) : argv.length
+      if (!groups.has(at)) groups.set(at, [])
+      groups.get(at).push(...parts)
+    }
+    for (const [at, parts] of [...groups].sort((a, b) => b[0] - a[0])) argv.splice(at, 0, ...parts)
+    return argv
+  }
+
+  /**
    * Template argv for one agent. Codex reads its model from a shared
    * ~/.codex/config.toml, which may name a model the current account cannot use;
    * CONDUCTOR_CODEX_MODEL overrides it without touching that file.
    */
-  function buildArgv(agent, task, env = runtime?.env) {
+  function buildArgv(agent, task, selection = {}, env = runtime?.env) {
     const argv = agent.argv.map((a) => a.split('{task}').join(task))
-    if (agent.modelEnv) {
-      const model = env?.[agent.modelEnv]?.trim()
-      if (model) argv.splice(2, 0, '-m', model) // codex exec -m <model> <task>
+    let model = typeof selection.model === 'string' ? selection.model.trim() : ''
+    if (!model && agent.modelEnv) model = env?.[agent.modelEnv]?.trim() || ''
+    if (model && !agent.options?.model) {
+      argv.splice(2, 0, '-m', model) // codex exec -m <model> <task>
+      model = ''
     }
-    return argv
+    return applyOptionArgs(argv, agent, { ...selection, model })
   }
 
   /**
@@ -733,7 +758,8 @@ export function createDispatcher(config) {
         if (!agent) {
           throw new Error(`未知 agent "${args.agent}"；可用：${AGENTS.map((e) => e.id).join(', ')}`)
         }
-        let argv = buildArgv(agent, args.task, connection ? { [agent.modelEnv]: connection.model } : undefined)
+        const selection = connection ? { model: connection.model, reasoningEffort: connection.reasoningEffort } : {}
+        let argv = buildArgv(agent, args.task, selection, connection ? {} : runtime?.env)
         // WorkBuddy AI only reports credit-spending approvals over a
         // bidirectional stream-json control channel. Connections that were not
         // granted credits keep the plain `-p` path, where the CLI auto-denies.
@@ -741,6 +767,7 @@ export function createDispatcher(config) {
         const streamJson = Boolean(connection && agent.detect === 'workbuddy-ai' && allowCredits)
         if (streamJson) {
           argv = ['workbuddy-ai', '-p', '--output-format', 'stream-json', '--input-format', 'stream-json', '--verbose']
+          applyOptionArgs(argv, agent, selection)
         }
         const structured = connection && (['codex', 'claude-code'].includes(agent.id) || streamJson)
         if (structured) {
@@ -749,6 +776,7 @@ export function createDispatcher(config) {
             argv.splice(-1, 0, '--json', ...(sessionId ? [sessionId] : []))
           } else if (agent.id === 'claude-code') {
             argv = ['claude', '-p', '--verbose', '--output-format', 'stream-json']
+            applyOptionArgs(argv, agent, selection)
             if (sessionId) argv.push('--resume', sessionId)
           }
         }

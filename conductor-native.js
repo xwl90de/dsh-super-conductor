@@ -332,7 +332,7 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       const allowCredits = data.allowCredits === true || data.allowCredits === 'allow' || data.allowCredits === 'true'
       const connection = {
         id: old?.id || randomUUID(), agentId: agent.id, name: clean(data.name, 60) || agent.name,
-        executable, timeoutMinutes, model: agent.id === 'codex' ? clean(data.model, 160) : '',
+        executable, timeoutMinutes, model: clean(data.model, 160), reasoningEffort: clean(data.reasoningEffort, 40),
         ...(agent.id === 'workbuddy-ai' ? { allowCredits } : {}),
       }
       if (old) Object.assign(old, connection)
@@ -340,10 +340,31 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       save()
       return { connection }
     }
+    if (action === 'cli-delete') {
+      const connection = connectionOf(data.id)
+      if (!connection) throw Error('CLI 连接不存在')
+      const linked = state.bots.filter(bot => bot.connectionId === connection.id)
+      if (linked.length) throw Error('该连接仍被 ' + linked.length + ' 只 Bot 使用，请先删除或改绑这些 Bot')
+      connections.splice(connections.indexOf(connection), 1)
+      save()
+      return { deleted: connection.id }
+    }
     if (action === 'cli-check') {
       const connection = connectionOf(data.id)
       if (!connection || !cliAgent(connection.agentId)) throw Error('CLI 连接不存在')
       return { availability: await cli.check(connection) }
+    }
+    if (action === 'cli-options') {
+      const connection = data.connectionId ? connectionOf(data.connectionId) : undefined
+      if (data.connectionId && !connection) throw Error('CLI 连接不存在')
+      const agentId = connection?.agentId || clean(data.agentId, 60)
+      const agent = cliAgent(agentId)
+      if (!agent) throw Error('请选择有效的 CLI')
+      let options = {}
+      try {
+        options = (await cli.options?.(connection || { agentId })) || {}
+      } catch { /* option discovery is best-effort */ }
+      return { options: { agentId, models: [], efforts: [], defaultModel: '', defaultEffort: '', ...options } }
     }
     if (action === 'direct') return openDirect(data.id)
     if (action === 'navigation') {
@@ -402,14 +423,18 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
         if (!image) throw Error('找不到这张头像')
       }
       if (image !== bot.image) bot.imageVersion = randomUUID().slice(0, 8)
-      const reasoningEffort = model?.reasoning?.efforts?.some(e => e.id === data.reasoningEffort) ? data.reasoningEffort : undefined
+      const reasoningEffort = kind === 'cli'
+        ? (clean(data.reasoningEffort, 40) || undefined)
+        : (model?.reasoning?.efforts?.some(e => e.id === data.reasoningEffort) ? data.reasoningEffort : undefined)
+      const cliModel = kind === 'cli' ? (clean(data.model, 160) || undefined) : undefined
       // 积分消耗策略：undefined 表示跟随 CLI 连接，true/false 覆盖连接设置。
       const allowCredits = kind === 'cli' && connection?.agentId === 'workbuddy-ai'
         ? (data.allowCredits === 'allow' || data.allowCredits === true || data.allowCredits === 'true' ? true
           : data.allowCredits === 'deny' || data.allowCredits === false || data.allowCredits === 'false' ? false
             : undefined)
         : undefined
-      Object.assign(bot, { kind, nickname, provider: model?.provider, model: model?.id, modelName: model?.name || agent.name,
+      Object.assign(bot, { kind, nickname, provider: model?.provider, model: kind === 'cli' ? cliModel : model?.id,
+        modelName: model?.name || agent?.name,
         connectionId: connection?.id, reasoningEffort, allowCredits,
         role: clean(data.role, 200), preference: clean(data.preference, 2000), image,
         // Preserve numeric crew indices. New portraits use stable names independent of atlas layout.
@@ -418,6 +443,31 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       if (!old) state.bots.push(bot)
       save()
       return { bot: visibleBot(bot) }
+    }
+    if (action === 'bot-delete') {
+      const bot = botOf(data.id)
+      if (!bot) throw Error('找不到这只 Bot')
+      const leadRoom = state.rooms.find(room => room.leadId === bot.id)
+      if (leadRoom) throw Error('这只 Bot 是群聊「' + leadRoom.title + '」的主管，请先更换主管')
+      for (const room of [...state.rooms, ...directs]) {
+        const member = room.members.find(item => item.id === bot.id)
+        if (!member) continue
+        if (pending.has(member.sessionId) || runningCli.has(cliKey(room, bot.id))) throw Error('这只 Bot 正在回复，请稍后删除')
+      }
+      for (const room of state.rooms) {
+        const member = room.members.find(item => item.id === bot.id)
+        if (!member) continue
+        if (member.sessionId) (room.previousSessions ??= []).push(member.sessionId)
+        room.members = room.members.filter(item => item.id !== bot.id)
+        if (room.suggestions) room.suggestions = room.suggestions.filter(item => item.botId !== bot.id)
+        record(room, displayName(bot) + ' 已移出群聊')
+      }
+      for (let index = directs.length - 1; index >= 0; index -= 1) {
+        if (directs[index].leadId === bot.id) directs.splice(index, 1)
+      }
+      state.bots.splice(state.bots.indexOf(bot), 1)
+      save()
+      return { deleted: bot.id }
     }
     if (action === 'create') {
       if (data.legacyId && state.rooms.some(r => r.legacyId === data.legacyId)) throw Error('旧群已升级')
@@ -632,7 +682,9 @@ export function createNativeGroups({ file, controller, catalog, legacy, modelInf
       save()
       const scope = cliScope(room, connection)
       const output = (await cli.run({
-        connection: { ...connection, allowCredits: profile.allowCredits ?? connection.allowCredits ?? false }, cwd: room.workerCwd, task, signal,
+        connection: { ...connection, model: profile.model || connection.model,
+          reasoningEffort: profile.reasoningEffort || connection.reasoningEffort,
+          allowCredits: profile.allowCredits ?? connection.allowCredits ?? false }, cwd: room.workerCwd, task, signal,
         sessionId: member.cliSession?.scope === scope ? member.cliSession.id : undefined,
         onSession(id) { member.cliSession = { scope, id } },
         progress(label) {

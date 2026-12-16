@@ -13,6 +13,7 @@
 
 ## 更新内容
 
+- **v0.8.7** — 新增删除 CLI 连接与删除 Bot：仍被 Bot 绑定的连接不可删除；删除 Bot 会自动移出所有群聊并清理私聊，群主管受保护。Codex、Claude Code 与 WorkBuddy AI 的 CLI Bot 创建时可选模型和推理强度，选项从本机 CLI 配置自动读取；CLI 连接可保存默认值，Bot 可单独覆盖。
 - **v0.8.6** — 新增 WorkBuddy AI（国际版）支持：自动探测桌面版内置 CLI，需要登录时自动用默认浏览器完成一次授权，CLI 登录态与桌面版隔离；CLI 连接和 Bot 新增「消耗积分」策略（同意 / 不同意），同意后该 Bot 的所有会话自动允许消耗积分的技能与生成工具，不同意则自动拒绝，均不弹确认卡片。
 - **v0.8.5** — 修复 Codex 在非受信任目录投递失败：派活模板自带 `--skip-git-repo-check`，非 git 或未受信任的工作目录不再报退出码 1，模型覆盖与 Bot 续聊同样适用。
 - **v0.8.4** — 指挥官支持在侧栏检查并安装 GitHub 正式版，根据 DSH 返回的应用状态提示重新加载界面或重启。
@@ -22,7 +23,7 @@
 
 ## 在 DSH 中安装
 
-**请升级到 0.8.6 或更高版本**，以使用 WorkBuddy AI 自动登录与积分消耗授权、CLI 续聊功能、兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex、在任意工作目录派遣 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
+**请升级到 0.8.7 或更高版本**，以使用删除 CLI 连接与 Bot、CLI 模型与推理强度自动读取、WorkBuddy AI 自动登录与积分消耗授权、CLI 续聊功能、兼容 DSH 0.2.2-rc.5、在 Windows 上检测 Codex、在任意工作目录派遣 Codex，并由 DSH 校验指挥官所有 HTTP 路由的访问权限及使用更新提醒。安装后可在「插件」中核对版本。[GitHub 发布页](https://github.com/xwl90de/dsh-super-conductor/releases)
 
 1. 在 DSH 左栏打开「插件」，进入「已安装」，点击「添加插件」。
 2. 输入 `https://github.com/xwl90de/dsh-super-conductor`，点「安装」。
@@ -54,7 +55,7 @@ dsh plugin --profile desktop add github:xwl90de/dsh-super-conductor
 
 ## 创建 Bot 和群聊
 
-1. 打开「Bot → 创建 Bot」，选择 DSH 模型或已保存的 CLI 连接，填写昵称和分工，也可以更换头像。模型 Bot 的显示名由昵称和模型名组成，例如「小审-DeepSeek V4 Pro」。如果模型列表加载失败，点「重新加载模型」。重试会保留已填写的内容和原有绑定。
+1. 打开「Bot → 创建 Bot」，选择 DSH 模型或已保存的 CLI 连接，填写昵称和分工，也可以更换头像。模型 Bot 会自动读取 DSH 模型目录，并可选择模型和推理强度。Codex、Claude Code 和 WorkBuddy AI 的 CLI Bot 还可以选择模型和推理强度，选项会从 CLI 本地配置自动读取（例如 Codex 的 `config.toml` 和 `models_cache.json`，或 WorkBuddy AI 的 `~/.codebuddy/local_storage` 模型目录），未选择时跟随连接默认值。模型 Bot 的显示名由昵称和模型名组成，例如「小审-DeepSeek V4 Pro」。如果模型列表加载失败，点「重新加载模型」。重试会保留已填写的内容和原有绑定。
 2. 在中栏点「＋ → 创建群聊」，挑选成员、确认主管，可按需关联工作区。点「创建并打开」会直接进入新群。同一只 Bot 可以加入多个群。
 3. 新群有上手指南，也可以直接发任务。不点名时由主管接手，主管可以并行派工，等成员交回结果后汇总。输入 `@` 可以点名一位或多位 Bot，也可以选「所有人」。也可以点击发送栏的回复对象，把成员提及插入草稿。Bot 私聊显示绑定的模型或 CLI，普通 DSH 会话照常选模型。
 4. 点聊天标题旁的头像组，管理成员、查看分工和失败投递、调整群设置。点消息旁边的头像，可以提及这只 Bot 或和它单独对话。
@@ -83,7 +84,7 @@ dsh plugin --profile desktop add github:xwl90de/dsh-super-conductor
 
 ### 让 CLI 加入群聊
 
-点中栏底部的「CLI 连接」，或在「舰队」里选一个 CLI，添加连接并检测。可以留空可执行路径让 DSH 从 PATH 查找，也可以填写绝对路径。连接可设定 30、60 或 120 分钟的默认时限，由多个 Bot 共用。CLI 登录和工具权限由各自的程序管理。Codex 可在连接里指定模型。
+点中栏底部的「CLI 连接」，或在「舰队」里选一个 CLI，添加连接并检测。可以留空可执行路径让 DSH 从 PATH 查找，也可以填写绝对路径。连接可设定 30、60 或 120 分钟的默认时限，由多个 Bot 共用。CLI 登录和工具权限由各自的程序管理。Codex、Claude Code 和 WorkBuddy AI 连接还可以设置默认模型和推理强度，选项会从 CLI 本地配置自动读取。
 
 在已保存的连接下点「创建 CLI Bot」，会自动选中该连接。创建后即可加入群聊。群主管由模型 Bot 担任。你可以 `@` CLI Bot，也可以让主管派工，CLI 回执会出现在群里，主管收到结果后再汇总。CLI Bot 支持文字任务。需要处理工作区文件时，可以在任务中提供路径。
 
